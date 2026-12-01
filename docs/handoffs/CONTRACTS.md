@@ -2,6 +2,10 @@
 
 Integration owns `src/caddie_interview/contracts.py`. Use frozen Python dataclasses and tuples at module interfaces. Use I/O at the intake, workspace, and export edges. The CLI and Qt call the coordinator. Keep persistence details out of the workflow modules.
 
+## Implementation skills
+
+Use `superpowers:test-driven-development` to write a failing behavior test before implementing it. Use `ponytail` to choose the smallest complete change and `karpathy-guidelines` to stay within the assigned files and define verifiable outcomes. Open these skills when available in your environment. Otherwise follow the same test-first, small-scope workflow and run the check in your brief.
+
 ## Common values
 
 | Value | Type and meaning |

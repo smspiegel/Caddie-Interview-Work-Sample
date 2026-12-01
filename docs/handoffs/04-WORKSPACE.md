@@ -2,6 +2,8 @@
 
 **Owned paths:** `src/caddie_interview/workspace/` and `tests/workspace/`. Implement the [Workspace interface](CONTRACTS.md) with standard-library SQLite. This module owns application writes to SQLite.
 
+**Skills:** Follow the [shared implementation skills](CONTRACTS.md#implementation-skills). Use `superpowers:verification-before-completion` to verify restore and failed-backup behavior against real temporary database files.
+
 - Persist source bytes with content hashes and preserve their associations with source names, business items, and period revisions. Store decision and evidence history and freeze finalized snapshots. Keep changes and their audit records in the same transaction.
 - Load prior open payables, approved contract versions, unresolved items, and decisions by clinic and period. Carry source links forward. Reject writes that would overwrite an existing finalized revision.
 - Maintain one verified backup using SQLite's backup API. Write to a temporary file at the destination, verify integrity, foreign keys, and schema, then replace the old backup. Preserve it on failure. Restore into a new verified workspace and preserve the damaged primary.

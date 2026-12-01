@@ -2,6 +2,8 @@
 
 **Owned paths:** package entry points, `contracts.py`, `coordinator.py`, `pyproject.toml`, `uv.lock`, shared test fixtures and integration tests. Workflow code belongs to the owners in the [index](README.md).
 
+**Skills:** Follow the [shared implementation skills](CONTRACTS.md#implementation-skills). Use `codebase-design` to keep the shared contracts and coordinator interface small. Use `superpowers:verification-before-completion` before releasing the shared fixtures and at the CLI gate.
+
 1. Implement the common types and entry point signatures in [CONTRACTS.md](CONTRACTS.md). Add fixture builders for a GL line, statement, invoice, contract version, prior payable, and revision. Publish one green contract test before other owners start.
 2. Use Python 3.14 and uv. Set up openpyxl, ReportLab, and pytest. Make Qt an optional desktop dependency. Document Poppler and Tesseract setup. Keep installed dependencies off the network during use.
 3. Orchestrate load, bank, spend, workspace save, and export. Load carry-forward from the previous finalized period in the same clinic. Use the tracking workbook's opening payables on the first run and avoid importing duplicate carried balances.

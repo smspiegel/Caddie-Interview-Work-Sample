@@ -2,8 +2,10 @@
 
 ## Ready
 
+- Build and test the September close end to end first, through workbook and one-page PDF export. Test carry-forward and changed evidence with a second-month fixture before building the desktop interface.
 - Validate the GL reporting period and parse opening balances by account.
 - Check statement page numbers, item counts, and totals before reconciling an account.
+- Add partial-statement reconciliation with aggregate corroboration and persistent evidence follow-up. Verify that Dana can finalize with disclosed exceptions and revise the report after new evidence arrives. See [REQ-05 and REQ-09](REQUIREMENTS.md).
 - Match bank activity to GL cash entries and report exceptions on both sides.
 - Ingest invoices, check contract terms, and prepare the vendor spend report.
 - Add missing-evidence flags and support attaching later evidence to the existing item. Use QF Plumbing as the first example. See [REQ-01](REQUIREMENTS.md).
@@ -17,8 +19,6 @@
 
 ## Blocked
 
-- Finalize the September operating account reconciliation once page 3 or a complete replacement statement is available.
-
 ## Done
 
 - Review both screen mockup passes and record what to keep, disclose on demand, or defer. See [mockup review](docs/MOCKUP-REVIEW.md).
@@ -29,4 +29,6 @@
 
 ## Follow-up if needed
 
+- Revisit unverified September operating transactions when page 3, a complete statement, or equivalent bank detail is available. Issue a new revision if the evidence changes a finalized claim.
+- Revisit the missing QF Plumbing invoice and unobscured Clearwater CDL-06120 copy when Dana can provide them.
 - Ask Dana for Brightline's Schedule A or any signed amendments if a charge or equipment change depends on them, or if the review expands to the full equipment inventory.

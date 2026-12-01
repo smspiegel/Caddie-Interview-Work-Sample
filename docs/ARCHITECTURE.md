@@ -12,7 +12,7 @@ This is the proposed design for a single-user desktop app. Dana opens or creates
 | Invoice and contract review | Validated invoice fields, GL postings, open payables, bank payment matches, and effective contract terms | Invoice log, payment links, contract variances, and review exceptions |
 | Review and export | Draft outputs, exceptions, evidence, and recorded decisions | A saved report revision and the deliverables listed under [Exports](#exports) |
 
-Bank reconciliation and invoice validation can start once their inputs are ready. Bank matches provide evidence for payment dates and amounts. Invoice validation establishes what was billed. A missing bank page leaves that account incomplete while invoice and contract review can continue. The report identifies any figures that rely on incomplete evidence.
+Bank reconciliation and invoice validation can start once their inputs are ready. Bank matches provide evidence for payment dates and amounts. Invoice validation establishes what was billed. A missing bank page limits transaction verification. Invoice and contract review continue, and the report discloses affected figures.
 
 ## Local workspace and audit history
 
@@ -45,7 +45,7 @@ Test recovery with a corrupt workspace, an interrupted backup, and an unavailabl
 | Close workbook, XLSX | Account reconciliation detail, invoice register, contract comparisons, exceptions, and source references |
 | Evidence ZIP, optional | Source documents referenced by the selected report revision and an index for tracing its figures |
 
-Save each export to a folder Dana chooses. Draft exports show the period, revision, and unresolved blockers. Once sign-off is adopted, signing off locks the reviewed revision. The app can re-save that revision's exports without recalculating them from a newer contract or ledger. A client export and a restorable workspace backup serve different purposes.
+Save each export to a folder Dana chooses. Draft exports show the period, revision, and open exceptions. Dana can acknowledge the disclosed gaps and finalize both files as **Finalized with evidence exceptions**. Finalization locks the reviewed revision. The app can re-save that revision's exports without recalculating them from a newer contract or ledger. A client export and a restorable workspace backup serve different purposes.
 
 ## Contract versions
 
@@ -56,6 +56,8 @@ Keep a stable vendor and agreement record. Save each signed agreement or amendme
 Read XLSX cells and PDF text directly when available. For scans or photos, render or straighten the page when useful, run local OCR, and check the extracted values against document totals and source evidence. Start by testing Tesseract on the scanned payroll statement and invoice photos. Compare Docling with Granite-Docling v2 only if the simpler approach struggles with table rows or layouts. Judge both on exact amounts and row alignment, package size, and run time. Covered values go to review.
 
 Test each workflow independently on the source packet before packaging. Then test the handoffs through export and restore a backup. Package for the operator's target OS after those checks. Verify the desktop bundle, including its OCR engine and language data, on a clean machine with networking disabled.
+
+Build the September close end to end from the original inputs before building the full desktop interface. Test a second period with a carried payable and changed input. Then expose the working flow as **Choose folder → Run checks → Review exceptions → Export**. Keep evidence attachment, decision history, and backup and restore in the underlying workflow. Dedicated history and sign-off screens can wait.
 
 References for the trial include [Tesseract preprocessing](https://tesseract-ocr.github.io/tessdoc/ImproveQuality.html), [Docling's model catalog](https://docling-project.github.io/docling/usage/model_catalog/), and [PyInstaller packaging](https://pyinstaller.org/en/latest/operating-mode.html).
 
@@ -73,6 +75,14 @@ All 14 merchant settlements and all five branch deposits visible in the [operati
 
 ### Live run
 
-1. Check statement page numbering and compare extracted rows and amounts with the statement totals. If a page is missing, show the matches that can be supported and mark that account's reconciliation incomplete.
+1. Check the statement period and page numbering. Compare extracted rows and amounts with statement totals. If a page is missing, verify matches supported by the visible lines and show the statement coverage. Label a plausible GL entry in the coverage gap **Cannot verify from supplied statement**. Compare summary totals and balances across the gap as aggregate evidence. For September the 20 unseen lines represent $53,067.94 of deposits and $50,677.29 of withdrawals, a net increase of $2,390.65. These figures corroborate the size of the gap. Individual transactions need bank detail.
 2. Match deposits to posted GL cash entries. With a complete statement, flag bank deposits missing from the GL for review. [Dana's email](../September_2026_Lakeshore/Email_from_Dana_Oct1.pdf) says she books bank-only items after reconciliation. Use the prior reconciliation and transaction details to investigate GL entries that have yet to clear.
 3. Request a processor settlement report for an unexplained card payout. Use practice-system sales or tender detail if the task is to verify the underlying receipts. Ask for a complete statement first when statement coverage is the gap.
+
+Open an evidence exception that survives export and month rollover. Attach a later page or equivalent bank transaction export to the same exception, rerun the affected matches, and preserve the earlier report revision. Dana can acknowledge the gap and finalize the close. Each material claim keeps its value, evidence references where available, and verification status. Acknowledgment records review and leaves unresolved claims unverified. Later evidence can update those claims in a new revision.
+
+## September reporting rules
+
+- Compare September pre-HST invoice amounts to signed terms in effect for the billing period. MedWaste is $25 over the $385 supported rate. Dana confirmed there is no signed amendment. PawPrint is $170 under the $1,620 amended rate. Lakeshore rent matches the amended $6,200 rate.
+- Keep bank-confirmed payments, GL-only payments, and invoice allocations distinguishable. Clearwater CDL-06120 shows $2,884.87 booked in JE-4128 and $2,384.87 paid in JE-4208 and on the September 29 bank line. Keep the $500 difference open for review and the printed total marked **Obscured**. Applying the printed 13% HST to the visible subtotal and rounding half up gives $2,384.87. This corroborates the payment without verifying the covered total.
+- Show QF Plumbing's $1,275 booked expense and $1,440.75 payment as an exception with invoice pending. Exclude it from invoiced spend and invoice count. Exclude August invoices from September invoiced spend and include their confirmed September payments where the report calls for cash paid in September.

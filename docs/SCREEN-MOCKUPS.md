@@ -24,7 +24,7 @@ Show a checklist with rows for General ledger, Operating statement, Payroll stat
 
 ## 3. Bank reconciliation
 
-Show Operating · Incomplete and Payroll as account tabs. Keep the missing-page notice immediately above the operating table. Show statement and GL opening and closing balances with any unexplained difference. Below, use rows for Date, Bank description, Amount, GL reference, and Status. Select a row to show the bank line and candidate GL postings beside each other. Use Pawsure's $4,180 deposit and its $2,100 and $2,080 GL entries as the split-match example. Dana can select postings, enter a reason, and click Confirm match. Source amounts remain read-only. Draft notes autosave and confirmed matches save with the decision. Provide Add corrected statement next to the page warning.
+Show Operating and Payroll as account tabs. Show 53 of 73 statement transactions available and flag affected claims as unverified. Keep the missing-page notice immediately above the operating table. Show statement and GL opening and closing balances with any unexplained difference. Below, use rows for Date, Bank description, Amount, GL reference, and Status. Select a row to show the bank line and candidate GL postings beside each other. Use Pawsure's $4,180 deposit and its $2,100 and $2,080 GL entries as the split-match example. Dana can select postings, enter a reason, and click Confirm match. Source amounts remain read-only. Draft notes autosave and confirmed matches save with the decision. Provide Add corrected statement next to the page warning.
 
 ## 4. Invoice review
 
@@ -36,7 +36,7 @@ Show a short vendor table with Current approved rate, Proposed rate, Effective d
 
 ## 6. Review and export
 
-Show the one-page vendor spend report preview beside a short checklist covering Bank, Invoices, Contracts, and Source references. Open items link directly to their records. Label the operating statement gap `Bank reconciliation incomplete` and make that status visible on the draft output. Offer Save draft files while review is underway. Present a native folder chooser for the vendor spend PDF and the close workbook, plus an optional evidence ZIP. Show the report revision beside its saved files. In the proposed sign-off state, use a separate Sign off action with clearly labeled reviewer and decision fields. Signing off records the exact revision and any accepted open exceptions. It keeps the accounting status visible.
+Show the one-page vendor spend report preview beside a short checklist covering Bank, Invoices, Contracts, and Source references. Open items link directly to their records. Show the operating statement gap as `53 of 73 transactions available` and disclose which figures rely on unverified claims. Offer Save draft files while review is underway. Present a native folder chooser for the vendor spend PDF and the close workbook, plus an optional evidence ZIP. Show the report revision beside its saved files. Use a Finalize with evidence exceptions action that asks the reviewer to acknowledge the listed gaps. Show the finalized revision and its evidence coverage together. Keep open claims available for follow-up.
 
 ## 7. Backup and restore
 

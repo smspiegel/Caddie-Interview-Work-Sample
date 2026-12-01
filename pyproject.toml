@@ -1,16 +1,25 @@
 [project]
 name = "caddie-interview"
 version = "0.1.0"
-description = "Add your description here"
+description = "Local month-end close for the Lakeshore clinic case study"
 readme = "README.md"
 authors = [
     { name = "smspiegel", email = "smspiege@uwaterloo.ca" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = ["openpyxl>=3.1", "reportlab>=4"]
+
+[project.optional-dependencies]
+desktop = ["PySide6>=6.10"]
+
+[dependency-groups]
+dev = ["pytest>=9"]
 
 [project.scripts]
 caddie-interview = "caddie_interview:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
 
 [build-system]
 requires = ["uv_build>=0.12.22,<0.13.0"]

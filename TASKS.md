@@ -21,6 +21,7 @@
 
 ## Done
 
+- Review both screen mockup passes and record what to keep, disclose on demand, or defer. See [mockup review](docs/MOCKUP-REVIEW.md).
 - Test opening balance extraction against the September GL and verify both amounts against the bank statements.
 - Compare September card settlements and branch deposits with the supplied operating statement and document the findings in [Architecture](docs/ARCHITECTURE.md).
 - Scan the September packet for missing evidence. Found the missing QF Plumbing invoice, obscured totals on Clearwater invoice CDL-06120, and Brightline's absent Schedule A. Flag the MedWaste rate change for review because the packet contains no signed amendment.

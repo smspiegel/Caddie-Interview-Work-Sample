@@ -1,11 +1,41 @@
 # Month-end workflow
 
-| Workflow | Inputs | Output |
+This is the proposed design for a single-user desktop app. Dana opens or creates a workspace, selects a clinic and month, imports files, reviews exceptions, and exports the results. The program runs locally and opens the same workspace next month. See [requirements](../REQUIREMENTS.md) for the behavior the design needs to support.
+
+## Data flow
+
+| Workflow | Reads | Passes forward |
 | --- | --- | --- |
-| GL validation | Monthly GL export, prior finalized book balances when available | Book opening balances and posted cash entries by account, with input issues flagged |
-| Bank reconciliation | Bank statements, GL cash entries, prior reconciliation when needed | Matches, exceptions, and an account-level reconciliation status |
-| Invoice and contract review | Invoices, GL, prior open payables, vendor contracts and amendments | Invoice log, payment links, and contract variances |
-| Vendor spend report | Reviewed invoice and contract data, bank payment matches, report template | One-page report with source references and exceptions |
+| Import and extraction | Monthly GL, statements, invoices, contracts and amendments, and opening payables for the first run | Original files, extracted fields with source locations, and input checks |
+| GL validation | Extracted ledger, prior finalized book balances when available | Book opening balances, cash entries by account, invoice and payment postings, and validation issues |
+| Bank reconciliation | Statement activity, validated GL cash entries, and prior reconciliation items | Matches, account completeness and balance checks, and exceptions on both sides |
+| Invoice and contract review | Validated invoice fields, GL postings, open payables, bank payment matches, and effective contract terms | Invoice log, payment links, contract variances, and review exceptions |
+| Review and export | Draft outputs, exceptions, evidence, and recorded decisions | Reconciliation and invoice detail, Marcus's one-page report, and a saved snapshot of the version reviewed |
+
+Bank reconciliation and invoice validation can start once their inputs are ready. Bank matches provide evidence for payment dates and amounts. Invoice validation establishes what was billed. A missing bank page leaves that account incomplete while invoice and contract review can continue. The report identifies any figures that rely on incomplete evidence.
+
+## Local workspace and audit history
+
+Use one SQLite database per workspace, shared across months and scoped by clinic and period. For the pilot, store original PDFs, images, and workbooks in the database alongside the extracted records. This makes a workspace backup a single consistent copy. A database plus an evidence folder would also work, but both would have to be backed up and restored together.
+
+- Give each business record a stable ID. Link each extracted field or imported row to its source file and page, cell, or row. Keep the original extracted value alongside any reviewed value and keep money in integer cents where possible.
+- Deduplicate stored file bytes by content hash. Keep the file's role and links to the relevant clinic, period, and item. A repeat import must preserve existing records and reviewer decisions. A replacement file gets a new evidence record, with a link to what it replaces.
+- Save each approved edit, evidence attachment, or review decision and its audit entry in one database transaction. Record who made the change, when, why, and the evidence used. For example, attach QF Plumbing's later invoice to the existing item and record the review that closes its exception.
+- Recompute affected draft results after new evidence or a correction arrives. Freeze finalized outputs with their source versions, review decisions, open exceptions, and exported artifacts. Reopening a finalized period creates a new revision. Store the workspace outside the application bundle and back it up through an export that takes a consistent database snapshot.
+
+For the pilot, assume one operator uses a workspace at a time. A recorded reviewer name supports the audit trail. Verifying identities independently would be a separate design choice.
+
+## Contract versions
+
+Keep a stable vendor and agreement record. Save each signed agreement or amendment as evidence for a version with effective dates and an approval record. Select the approved terms for the applicable invoice or service period. A late amendment can update an eligible draft and future runs. Signed-off reports retain the contract version and evidence they used. If an amendment warrants changing a finalized report, issue a revision and preserve both reports.
+
+## Extraction and packaging
+
+Read XLSX cells and PDF text directly when available. For scans or photos, render or straighten the page when useful, run local OCR, and check the extracted values against document totals and source evidence. Start by testing Tesseract on the scanned payroll statement and invoice photos. Compare Docling with Granite-Docling v2 only if the simpler approach struggles with table rows or layouts. Judge both on exact amounts and row alignment, package size, and run time. Covered values go to review.
+
+Package the first build for the operator's target OS as a desktop bundle with its OCR engine and language data. Verify the packaged app on a clean machine with networking disabled. Keep the target OS, UI toolkit, and OCR choice open until the sample files establish what is needed.
+
+References for the trial include [Tesseract preprocessing](https://tesseract-ocr.github.io/tessdoc/ImproveQuality.html), [Docling's model catalog](https://docling-project.github.io/docling/usage/model_catalog/), and [PyInstaller packaging](https://pyinstaller.org/en/latest/operating-mode.html).
 
 ## Opening balances
 

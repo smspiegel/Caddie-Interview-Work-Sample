@@ -1,8 +1,9 @@
 """Coordinate the local close and preserve the inputs behind each revision."""
 
+from calendar import monthrange
 from collections import Counter
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,6 +23,7 @@ from .contracts import (
     Scope,
     Source,
     SourceRef,
+    Statement,
 )
 
 if TYPE_CHECKING:
@@ -65,6 +67,8 @@ class Coordinator:
         snapshot = self.review(scope)
         sources = self.workspace.sources(scope, snapshot.revision_id)
         subject, folder, relevant = _evidence_target(snapshot, sources, item_id)
+        if folder == "bank_statements" and len(relevant) > 1:
+            raise ValueError("Bank statement replacement must identify a single existing source")
         content = file.read_bytes()
         digest = sha256(content).hexdigest()
         path = Path(folder) / file.name
@@ -88,6 +92,8 @@ class Coordinator:
         }[folder]
         active[path.as_posix()] = Source(digest, path.as_posix(), role, content)
         data = _reload(tuple(active.values()), scope)
+        if folder == "bank_statements":
+            _require_complete_statement(data, snapshot.reconciliation.statements, subject, digest)
         return self._check(data, snapshot, snapshot.decisions + (decision,))
 
     def record_decision(self, scope: Scope, decision: Decision) -> CloseSnapshot:
@@ -245,8 +251,13 @@ def _evidence_target(
     subject = next((item.subject_id for item in issues if item.id == item_id), item_id)
     refs = tuple(ref for item in issues for ref in item.refs)
     row = next((row for row in snapshot.register if row.id == subject), None)
-    statement = next((statement for statement in snapshot.reconciliation.statements
-                      if statement.account_code == subject or statement.source in refs), None)
+    statements = snapshot.reconciliation.statements
+    statement = next((item for item in statements if item.account_code == subject), None)
+    if statement is None:
+        statement_ids = {ref.source_id for ref in refs}
+        referenced = [item for item in statements if item.source.source_id in statement_ids]
+        if len(referenced) == 1:
+            statement = referenced[0]
     agreement = next((version for version in snapshot.contracts
                       if subject in (version.agreement_id, version.version_id)), None)
     folders = {"bank_statements", "contracts", "invoices"}
@@ -259,7 +270,10 @@ def _evidence_target(
         subject, folder = agreement.agreement_id, "contracts"
     elif row:
         folder = "invoices"
-    elif statement or any(coverage.account_code == subject for coverage in snapshot.reconciliation.coverage):
+    elif statement:
+        subject, folder = statement.account_code, "bank_statements"
+        relevant = tuple(source for source in relevant if source.id == statement.source.source_id)
+    elif any(coverage.account_code == subject for coverage in snapshot.reconciliation.coverage):
         folder = "bank_statements"
     else:
         candidates = {Path(source.relative_path).parts[0] for source in relevant}
@@ -268,6 +282,31 @@ def _evidence_target(
         folder = candidates.pop()
     return subject, folder, tuple(source for source in relevant
                                   if Path(source.relative_path).parts[0] == folder)
+
+
+def _require_complete_statement(
+    data: IntakeResult, previous: tuple[Statement, ...], account: str, attachment_id: str,
+) -> None:
+    start = date.fromisoformat(f"{data.scope.period}-01")
+    end = start.replace(day=monthrange(start.year, start.month)[1])
+    candidates = [
+        item for item in data.statements
+        if item.source.source_id == attachment_id and item.account_code == account
+        and (item.period_start, item.period_end) == (start, end)
+    ]
+    if len(candidates) == 1:
+        replacement = candidates[0]
+        originals = [item for item in previous if item.account_code == account]
+        known_count = max(item.declared_page_count or 0 for item in (replacement, *originals))
+        previous_pages = {page for item in originals for page in item.observed_pages}
+        pages = tuple(sorted(replacement.observed_pages))
+        if (known_count and len(pages) == known_count
+                and all(page == expected for expected, page in enumerate(pages, start=1))
+                and previous_pages.issubset(pages)):
+            return
+    raise ValueError(
+        f"Attach a complete bank statement for account {account} and period {data.scope.period}, including all pages"
+    )
 
 
 def _stable_register_ids(

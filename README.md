@@ -34,6 +34,8 @@ uv run --offline --locked caddie-interview review \
 
 Use the item or exception ID shown in review to add a file. The checks run again and save a new draft revision.
 
+For bank evidence, attach the complete statement for the same account and month, including every page. If only page 3 arrives, request a full copy. The CLI rejects single-page supplements to an existing statement.
+
 ```sh
 uv run --offline --locked caddie-interview attach ITEM_ID /path/to/evidence.pdf \
   --workspace close.sqlite --clinic lakeshore --period 2026-09

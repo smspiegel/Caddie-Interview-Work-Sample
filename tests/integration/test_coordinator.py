@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from importlib import import_module
 from types import ModuleType
 import sys
@@ -9,6 +9,7 @@ from caddie_interview.contracts import (
     BankResult,
     CarryForward,
     Claim,
+    Coverage,
     Decision,
     ExceptionItem,
     ExportPaths,
@@ -19,7 +20,7 @@ from caddie_interview.contracts import (
     SourceRef,
     SpendResult,
 )
-from tests.fixtures import SCOPE, contract_version, prior_payable, source
+from tests.fixtures import SCOPE, contract_version, prior_payable, source, statement
 
 
 class FixtureWorkspace:
@@ -65,20 +66,45 @@ def workflow_modules(monkeypatch):
         for path in sorted(folder.rglob("*")):
             if path.is_file():
                 relative_path = path.relative_to(folder).as_posix()
-                role = {"invoices": "invoice", "contracts": "contract"}.get(relative_path.split("/")[0], "tracking")
+                role = {
+                    "invoices": "invoice", "contracts": "contract", "bank_statements": "statement",
+                }.get(relative_path.split("/")[0], "tracking")
                 files.append(source(relative_path, role, path.read_bytes()))
         tracker = next(file for file in files if file.role == "tracking")
         agreements = tuple(
             contract_version(version_id=file.content.decode(), source=SourceRef(file.id, "page 1"))
             for file in files if file.role == "contract"
         )
+        statements = []
+        for file in files:
+            if file.role == "statement" and file.content != b"unreadable":
+                account, start, end, pages, count = file.content.decode().split("|")
+                statements.append(statement(
+                    account_code=account,
+                    period_start=date.fromisoformat(start),
+                    period_end=date.fromisoformat(end),
+                    observed_pages=tuple(map(int, pages.split(","))),
+                    declared_page_count=int(count) if count else None,
+                    source=SourceRef(file.id, "statement"),
+                ))
         return IntakeResult(
-            scope, tuple(files), contracts=agreements,
+            scope, tuple(files), contracts=agreements, statements=tuple(statements),
             opening_payables=(prior_payable(source=SourceRef(tracker.id, "Open payables!A2")),),
         )
 
     def reconcile(data, prior_items):
-        return BankResult()
+        coverage = []
+        exceptions = []
+        for item in data.statements:
+            missing = tuple(page for page in range(1, (item.declared_page_count or 0) + 1)
+                            if page not in item.observed_pages)
+            coverage.append(Coverage(item.account_code, 0, None, missing))
+            if missing:
+                exceptions.append(ExceptionItem(
+                    "missing-bank-page", "operating-evidence", "missing-page", "Statement is incomplete",
+                    (SourceRef(item.source.source_id, "page 1, summary"),),
+                ))
+        return BankResult(coverage=tuple(coverage), exceptions=tuple(exceptions))
 
     def review(data, bank, carry):
         invoice = next((file for file in data.sources if file.role == "invoice"), None)
@@ -249,3 +275,61 @@ def test_amendment_attaches_to_agreement_and_keeps_the_baseline_source(workflow_
     updated = coordinator.attach_evidence(SCOPE, draft.contracts[0].agreement_id, amendment)
     assert {version.version_id for version in updated.contracts} == {"version:1", "version:2"}
     assert updated.decisions[-1].subject_id == "agreement:1"
+
+
+@pytest.fixture
+def finalized_bank_close(workflow_modules, tmp_path):
+    coordinator = coordinator_for(workflow_modules)
+    packet = packet_at(tmp_path, "september")
+    original = packet / "bank_statements" / "operating.pdf"
+    original.parent.mkdir()
+    original.write_bytes(b"1000|2026-09-01|2026-09-30|1,2,4|4")
+    coordinator.run(packet, SCOPE)
+    snapshot = coordinator.finalize(SCOPE, "Dana", ("missing-bank-page", "missing-gross"))
+    return coordinator, workflow_modules, packet, snapshot
+
+
+@pytest.mark.parametrize("content", [
+    pytest.param(b"1000|2026-09-01|2026-09-30|3|", id="page-3-alone"),
+    pytest.param(b"1000|2026-09-01|2026-09-30|1,2,3|3", id="omits-original-page"),
+    pytest.param(b"1010|2026-09-01|2026-09-30|1,2,3,4|4", id="different-account"),
+    pytest.param(b"1000|2026-08-01|2026-08-31|1,2,3,4|4", id="different-period"),
+    pytest.param(b"unreadable", id="unreadable-attachment"),
+])
+def test_incomplete_or_unrelated_bank_attachment_preserves_finalized_packet(
+    finalized_bank_close, tmp_path, content,
+):
+    coordinator, workspace, _, finalized = finalized_bank_close
+    files = workspace.sources(SCOPE, finalized.revision_id)
+    attachment = tmp_path / "bank-evidence.pdf"
+    attachment.write_bytes(content)
+
+    with pytest.raises(ValueError, match="complete bank statement"):
+        coordinator.attach_evidence(SCOPE, "1000", attachment)
+
+    assert coordinator.review(SCOPE) == finalized
+    assert workspace.sources(SCOPE, finalized.revision_id) == files
+    assert finalized.reconciliation.statements[0].observed_pages == (1, 2, 4)
+
+
+def test_complete_bank_replacement_opens_draft_and_preserves_finalized_packet(
+    finalized_bank_close, tmp_path,
+):
+    coordinator, workspace, packet, finalized = finalized_bank_close
+    files = workspace.sources(SCOPE, finalized.revision_id)
+    attachment = tmp_path / "complete-statement.pdf"
+    content = b"1000|2026-09-01|2026-09-30|1,2,3,4|4"
+    attachment.write_bytes(content)
+
+    updated = coordinator.attach_evidence(SCOPE, "missing-bank-page", attachment)
+
+    assert updated.state == "Draft"
+    assert updated.parent_revision_id == finalized.revision_id
+    assert updated.reconciliation.statements[0].observed_pages == (1, 2, 3, 4)
+    assert updated.reconciliation.coverage[0].missing_pages == ()
+    assert {issue.id for issue in updated.exceptions} == {"missing-gross"}
+    assert [file.content for file in workspace.sources(SCOPE, updated.revision_id)
+            if file.role == "statement"] == [content]
+    assert workspace.revision(SCOPE, finalized.revision_id) == finalized
+    assert workspace.sources(SCOPE, finalized.revision_id) == files
+    assert coordinator.run(packet, SCOPE).reconciliation.statements == updated.reconciliation.statements

@@ -53,7 +53,7 @@ Keep a stable vendor and agreement record. Save each signed agreement or amendme
 
 ## Extraction and packaging
 
-Read XLSX cells and PDF text directly when available. For scans or photos, render or straighten the page when useful, run local OCR, and check the extracted values against document totals and source evidence. Start by testing Tesseract on the scanned payroll statement and invoice photos. Compare Docling with Granite-Docling v2 only if the simpler approach struggles with table rows or layouts. Judge both on exact amounts and row alignment, package size, and run time. Covered values go to review.
+Read XLSX cells and PDF text directly when available. For scans or photos, render or straighten the page when useful, run local OCR, and check the extracted values against document totals and source evidence. Start by testing Tesseract on the scanned payroll statement and invoice photos. See the [conditional OCR benchmark](../TASKS.md#follow-up-if-needed) for Docling with Granite-Docling v2 500M. Covered values go to review.
 
 Test each workflow independently on the source packet before packaging. Then test the handoffs through export and restore a backup. Package for the operator's target OS after those checks. Verify the desktop bundle, including its OCR engine and language data, on a clean machine with networking disabled.
 

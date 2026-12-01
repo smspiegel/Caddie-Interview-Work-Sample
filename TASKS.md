@@ -29,6 +29,7 @@
 
 ## Follow-up if needed
 
+- Benchmark Docling with Granite-Docling v2 500M if Poppler and Tesseract repeatedly misassign rows or fields, or if the extraction failure remains ambiguous after inspecting the page. Compare exact field and row accuracy, runtime, and offline bundle size on the same examples. Keep missing or covered source content in evidence review.
 - Revisit unverified September operating transactions when page 3, a complete statement, or equivalent bank detail is available. Issue a new revision if the evidence changes a finalized claim.
 - Revisit the missing QF Plumbing invoice and unobscured Clearwater CDL-06120 copy when Dana can provide them.
 - Ask Dana for Brightline's Schedule A or any signed amendments if a charge or equipment change depends on them, or if the review expands to the full equipment inventory.

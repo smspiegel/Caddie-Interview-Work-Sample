@@ -1,0 +1,9 @@
+# 04 Workspace, evidence, and recovery
+
+**Owned paths:** `src/caddie_interview/workspace/` and `tests/workspace/`. Implement the [Workspace interface](CONTRACTS.md) with standard-library SQLite. This module owns application writes to SQLite.
+
+- Persist source bytes with content hashes and preserve their associations with source names, business items, and period revisions. Store decision and evidence history and freeze finalized snapshots. Keep changes and their audit records in the same transaction.
+- Load prior open payables, approved contract versions, unresolved items, and decisions by clinic and period. Carry source links forward. Reject writes that would overwrite an existing finalized revision.
+- Maintain one verified backup using SQLite's backup API. Write to a temporary file at the destination, verify integrity, foreign keys, and schema, then replace the old backup. Preserve it on failure. Restore into a new verified workspace and preserve the damaged primary.
+
+**Check:** `uv run pytest tests/workspace`. Verify round trips for typed snapshots, original bytes, and decisions. Restore a verified backup, simulate a failed replacement, and confirm the previous copy and original finalized revision remain available.

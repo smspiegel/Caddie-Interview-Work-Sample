@@ -1,0 +1,10 @@
+# 01 Intake and validation
+
+**Owned paths:** `src/caddie_interview/intake/` and `tests/intake/`. Implement `load(folder, scope) -> IntakeResult` using [the shared records](CONTRACTS.md).
+
+- Classify the GL XLSX, tracking workbook, bank statements, invoices, and contracts from the supplied folder. Preserve source bytes and locations. Read the ledger's opening balance note and `General ledger` rows with openpyxl. Read the August open-payable sheet as a first-run input. Treat Dana's partial invoice register as corroboration.
+- Use Poppler for PDF text and page rendering. Use Tesseract for images and scan-only pages. Verify candidate amounts against printed totals and preserve uncertain extractions with a reason. A failed file should produce an issue without erasing usable records from other files.
+- Preserve printed page labels and section references. Identify the operating and payroll accounts from the document. Extract declared counts and summaries separately from visible rows. Parse signed agreements and effective amendments as distinct versions.
+- Preserve invoice line data when the printed total is obscured. Keep QF Plumbing's GL record available with no invented invoice. Keep invoice PDFs and photos as supplied.
+
+**Check:** `uv run pytest tests/intake`. Verify the operating statement's visible pages are 1, 2, and 4 with 53 rows of 73 declared. Check the scanned payroll statement, the first-month payables, and Clearwater CDL-06120 with obscured printed totals.

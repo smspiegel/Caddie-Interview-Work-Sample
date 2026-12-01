@@ -9,6 +9,9 @@
 - Add missing-evidence flags and support attaching later evidence to the existing item. Use QF Plumbing as the first example. See [REQ-01](REQUIREMENTS.md).
 - Compare local OCR on the payroll scan and invoice photos. Check row alignment, amounts, run time, and bundle size.
 - Define and verify contract carry-forward and report revision behavior across two months. See [REQ-06](REQUIREMENTS.md).
+- Test each workflow independently, then test the handoffs through PDF and workbook export.
+- Test workspace recovery from the last verified backup before packaging.
+- Walk through the demo with the original September files, including missing and obscured evidence. Verify that corrections, attachments, and acknowledgments are recorded against the original items.
 
 ## In progress
 

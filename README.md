@@ -6,4 +6,4 @@ All names, organizations, accounts, and addresses in the case materials are fict
 
 ## Case materials
 
-See [`Caddie_Case_Study_Harbourline/September_2026_Lakeshore/README.txt`](Caddie_Case_Study_Harbourline/September_2026_Lakeshore/README.txt) for a guide to the source documents.
+See [`September_2026_Lakeshore/README.txt`](September_2026_Lakeshore/README.txt) for a guide to the source documents.

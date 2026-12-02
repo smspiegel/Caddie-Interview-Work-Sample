@@ -36,8 +36,11 @@ class WorkspaceSettings(QDialog):
 
         self.backup_button = button("Back up workspace…", self.create_backup, primary=True)
         self.restore_button = button("Restore as new workspace…", self.restore, role="yellow")
-        layout.addWidget(self.backup_button, alignment=Qt.AlignmentFlag.AlignLeft)
-        layout.addWidget(self.restore_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        actions = QHBoxLayout()
+        actions.addStretch()
+        actions.addWidget(self.restore_button)
+        actions.addWidget(self.backup_button)
+        layout.addLayout(actions)
         self.feedback_box = QWidget()
         feedback_box = QVBoxLayout(self.feedback_box)
         feedback_box.setContentsMargins(0, 0, 0, 0)

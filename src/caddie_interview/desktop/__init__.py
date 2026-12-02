@@ -62,9 +62,9 @@ class CloseWindow(QMainWindow):
         self.nav_group = QBoxLayout(QBoxLayout.Direction.TopToBottom)
         self.nav_group.setSpacing(TIGHT)
         side.addLayout(self.nav_group)
-        self.documents_nav = button("Documents", lambda: self.show_step(0), glyph="folder")
-        self.review_nav = button("Review exceptions", lambda: self.show_step(1), glyph="review")
-        self.export_nav = button("Review and export", lambda: self.show_step(2), glyph="export")
+        self.documents_nav = button("Documents", lambda: self.show_step(0), icon_name="folder-open")
+        self.review_nav = button("Review exceptions", lambda: self.show_step(1), icon_name="file-search")
+        self.export_nav = button("Review and export", lambda: self.show_step(2), icon_name="download")
         self.navigation = (self.documents_nav, self.review_nav, self.export_nav)
         for navigation in self.navigation:
             navigation.setCheckable(True)

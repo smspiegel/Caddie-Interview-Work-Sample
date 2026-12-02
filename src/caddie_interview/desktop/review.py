@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QGridLayout,
+    QHeaderView,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -32,7 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..contracts import DRAFT, Claim, Decision, ExceptionItem, SourceRef
+from ..contracts import DRAFT, Claim, Decision, ExceptionItem, SourceRef, Statement
 from .ui_kit import (
     GAP, INSET, SPACE, TIGHT, Details, Disclosure, SourcePicker, badge, button, chip, confirm, dialog_layout, heading,
     label, rule, scrolled, set_cell_badge, status, status_label, table,
@@ -126,6 +127,7 @@ class Record:
     attachment_target: str | None = None
     findings: tuple[ExceptionItem, ...] = ()
     details: str = ""
+    statement: Statement | None = None
 
 
 def review_tabs(snapshot, coordinator, inspect, attach):
@@ -205,7 +207,7 @@ def review_tabs(snapshot, coordinator, inspect, attach):
         records.append(Record(code, f"Bank account {code}", (statement.source,) if statement else (),
                               attachment="Attach complete statement…" if can_replace else "",
                               facts=facts, issues=gaps, review_action="Review reconciliation…" if gaps and not can_replace else "",
-                              findings=account_issues, details=f"{pages}\n{counts}"))
+                              findings=account_issues, details=f"{pages}\n{counts}", statement=statement))
     add("Bank", ("Account", "Review status"), rows, records,
         empty="No bank statement coverage is available for this revision.")
 
@@ -332,7 +334,7 @@ class RecordList(QWidget):
             self.search.textChanged.connect(self.filter_rows)
             self.flagged.toggled.connect(self.filter_rows)
         listing.addWidget(self.grid, 1)
-        listing.addWidget(self.opener, alignment=Qt.AlignmentFlag.AlignLeft)
+        listing.addWidget(self.opener, alignment=Qt.AlignmentFlag.AlignRight)
         self.refresh_inspector()
 
     def resizeEvent(self, event):
@@ -536,7 +538,7 @@ class RecordInspector(QWidget):
         title_row.setSpacing(SPACE)
         title_row.addWidget(heading(record.title), 1)
         if back:
-            self.back = button("Back to records", back, glyph="back")
+            self.back = button("Back to records", back, icon_name="arrow-left")
             title_row.addWidget(self.back, alignment=Qt.AlignmentFlag.AlignTop)
         header_layout.addLayout(title_row)
         layout.addWidget(header)
@@ -552,18 +554,16 @@ class RecordInspector(QWidget):
         self.context.setSpacing(SPACE)
         self.record_action = None
         if record.attachment and attach:
-            self.record_action = button(record.attachment, lambda: attach(record), primary=True, role="yellow")
+            self.record_action = button(record.attachment, lambda: attach(record), primary=True, role="yellow",
+                                        icon_name="paperclip")
         elif record.review_action:
             self.record_action = button(record.review_action, review, primary=True)
-        if self.record_action and not record.findings:
-            self.context.addWidget(self.record_action, alignment=Qt.AlignmentFlag.AlignLeft)
-        if (record.issues or record.findings) and skip:
-            self.context.addWidget(button("Skip for now", skip), alignment=Qt.AlignmentFlag.AlignLeft)
         self.context.addStretch()
-        header_layout.addLayout(self.context)
+        if self.record_action and (record.statement or not record.findings):
+            self.context.addWidget(self.record_action, alignment=Qt.AlignmentFlag.AlignRight)
+        if (record.issues or record.findings) and skip:
+            self.context.addWidget(button("Skip for now", skip), alignment=Qt.AlignmentFlag.AlignRight)
         acknowledged = acknowledged_ids(snapshot)
-        if record.details:
-            header_layout.addWidget(Details(record.details))
         if record.detail:
             header_layout.addWidget(label(record.detail, muted=True))
 
@@ -578,16 +578,16 @@ class RecordInspector(QWidget):
             choice.clicked.connect(self.update_comparison)
         self.amounts_chip.setChecked(True)
         switch.addStretch()
-        header_layout.addWidget(self.segment)
         self.segment.hide()
 
         body = QWidget(objectName="inspectorBody")
         root = QVBoxLayout(body)
         root.setContentsMargins(GAP, GAP, GAP, GAP)
         layout.addWidget(scrolled(body), 1)
-        action_placed = False
+        action_placed = bool(record.statement and self.record_action)
         for finding in record.findings:
             finding_row = QHBoxLayout()
+            finding_row.setSpacing(GAP)
             finding_row.addWidget(label(finding_text(snapshot, finding)), 1)
             if self.record_action and not action_placed and (not record.attachment
                     or finding.code in INVOICE_SOURCE_GAPS
@@ -599,11 +599,15 @@ class RecordInspector(QWidget):
             elif snapshot.state == DRAFT:
                 finding_row.addWidget(button("Acknowledge gap…",
                     lambda _checked=False, item=finding: self.acknowledge(snapshot, item), role="yellow"))
-            root.addLayout(finding_row)
+            (header_layout if record.statement else root).addLayout(finding_row)
         if self.record_action and record.findings and not action_placed:
-            root.addWidget(self.record_action, alignment=Qt.AlignmentFlag.AlignLeft)
-        if record.findings:
+            root.addWidget(self.record_action, alignment=Qt.AlignmentFlag.AlignRight)
+        if record.findings and not record.statement:
             root.addWidget(rule())
+        if record.details:
+            header_layout.addWidget(Details(record.details, inline=True))
+        header_layout.addWidget(self.segment)
+        header_layout.addLayout(self.context)
         content = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         content.setSpacing(GAP)
         self.comparison = content
@@ -629,7 +633,7 @@ class RecordInspector(QWidget):
             self.thumbnail = EvidenceImage()
             self.evidence_status = status_label()
             self.evidence_details = Details()
-            self.source_button = button("Open source…", self.open_source)
+            self.source_button = button("Open source…", self.open_source, icon_name="external-link")
             evidence.addWidget(self.source_name)
             evidence.addWidget(self.thumbnail, 1)
             evidence.addWidget(self.evidence_status)
@@ -646,7 +650,14 @@ class RecordInspector(QWidget):
         self.facts_pane.setVisible(self.has_facts)
         root.addLayout(content, 1)
         actions = QHBoxLayout()
-        if record.refs:
+        actions.setContentsMargins(GAP, 0, GAP, 0)
+        actions.setSpacing(SPACE)
+        if record.statement:
+            path = self.paths.get(record.statement.source.source_id, record.statement.source.locator)
+            actions.addWidget(button("Check extraction…",
+                                     lambda: StatementExtraction(coordinator, record.statement, path, self).exec(),
+                                     icon_name="file-search"))
+        elif record.refs:
             actions.addWidget(self.source_button)
         actions.addStretch()
         if not record.review_action:
@@ -728,15 +739,62 @@ class RecordInspector(QWidget):
             self.evidence_details.set_detail(str(error))
 
 
+def source_pdf(parent, content):
+    view = QPdfView(parent)
+    view.setAccessibleName("Evidence PDF")
+    view.setDocument(pdf_document(view, content))
+    view.setPageMode(QPdfView.PageMode.MultiPage)
+    view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+    return view
+
+
+class StatementExtraction(QDialog):
+    def __init__(self, coordinator, statement, path, parent=None):
+        super().__init__(parent)
+        layout = dialog_layout(self, f"Statement extraction · {statement.account_code}",
+                               "Compare extracted transactions with the original statement.")
+        tabs = QTabWidget()
+        extract = QWidget()
+        body = QVBoxLayout(extract)
+        body.setContentsMargins(0, SPACE, 0, 0)
+        body.setSpacing(SPACE)
+        body.addWidget(label(f"{statement.period_start:%Y-%m-%d} to {statement.period_end:%Y-%m-%d}", muted=True))
+        body.addWidget(label(
+            f"Statement totals · Deposits {money(statement.summary_deposits_cents)} · "
+            f"Withdrawals {money(statement.summary_withdrawals_cents)}",
+            muted=True,
+        ))
+        rows = [(line.date.isoformat(), line.description, money(line.movement_cents),
+                 money(line.running_balance_cents), line.source.locator) for line in statement.rows]
+        if rows:
+            grid = table("Extracted statement transactions",
+                         ("Date", "Description", "Movement", "Running balance", "Source"), rows, (2, 3))
+            grid.setObjectName("statementTransactions")
+            header = grid.horizontalHeader()
+            header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+            header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+            body.addWidget(grid, 1)
+        else:
+            body.addWidget(label("No transactions were extracted. Check the source PDF.", muted=True))
+            body.addStretch()
+        tabs.addTab(extract, f"Extracted transactions ({len(rows)})")
+
+        try:
+            view = source_pdf(tabs, evidence_bytes(coordinator.workspace, statement.source))
+        except (AttributeError, OSError, ValueError, SQLiteError):
+            view = label("The original PDF is unavailable in this workspace.", muted=True)
+        view.setToolTip(str(path))
+        tabs.addTab(view, "Source PDF")
+        layout.addWidget(tabs, 1)
+        layout.addWidget(button("Close", self.accept), alignment=Qt.AlignmentFlag.AlignRight)
+        self.resize(min(parent.window().width() - 24, 1040) if parent else 900, 640)
+
+
 def show_evidence_dialog(parent, content, ref, path):
     preview = QDialog(parent)
     layout = dialog_layout(preview, Path(path).name, ref.locator)
     if content.startswith(b"%PDF-"):
-        view = QPdfView(preview)
-        view.setAccessibleName("Evidence PDF")
-        view.setDocument(pdf_document(view, content))
-        view.setPageMode(QPdfView.PageMode.MultiPage)
-        view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+        view = source_pdf(preview, content)
     else:
         image = QPixmap()
         if not image.loadFromData(content):
@@ -747,7 +805,7 @@ def show_evidence_dialog(parent, content, ref, path):
         image_label.setPixmap(image)
         view.setWidget(image_label)
     layout.addWidget(view, 1)
-    layout.addWidget(button("Close", preview.accept))
+    layout.addWidget(button("Close", preview.accept), alignment=Qt.AlignmentFlag.AlignRight)
     preview.resize(760, 640)
     preview.exec()
     preview.deleteLater()
@@ -931,13 +989,13 @@ class RecordDialog(QDialog):
                     actions.append(button("Request correction…",
                                           lambda: self.decide("request_correction", "Request correction"), role="yellow"))
         for index, action in enumerate(actions):
-            controls.addWidget(action, index // 2, index % 2)
+            controls.addWidget(action, index // 2, index % 2, Qt.AlignmentFlag.AlignRight)
         bottom = (len(actions) + 1) // 2
-        controls.addWidget(button("Close", self.reject), bottom, 0)
-        if any(issue.id == key for issue in snapshot.exceptions):
-            controls.addWidget(button("Skip for now", self.reject), bottom + 1, 0)
+        exit_text = "Skip for now" if any(issue.id == key for issue in snapshot.exceptions) else "Close"
+        controls.addWidget(button(exit_text, self.reject), bottom, 0, Qt.AlignmentFlag.AlignLeft)
         if reviewable and attachment:
-            controls.addWidget(button(attachment, self.attach, primary=True, role="yellow"), bottom, 1)
+            controls.addWidget(button(attachment, self.attach, primary=True, role="yellow", icon_name="paperclip"), bottom, 1,
+                               Qt.AlignmentFlag.AlignRight)
         layout.addLayout(controls)
         self.resize(min(760, parent.width() - 24) if parent else 760, 580)
 

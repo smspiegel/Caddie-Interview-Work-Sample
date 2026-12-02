@@ -9,6 +9,7 @@ from PySide6.QtGui import (
     QAccessible, QAccessibleAnnouncementEvent, QColor, QFont, QFontDatabase, QIcon, QPainter, QPalette,
     QPen, QPixmap,
 )
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -43,10 +44,10 @@ TONE_FILL = {"warning": "#FFF2D7", "error": "#FDEBED", "saved": "#E9F5EE", "work
 
 # Strong fill, supporting tint, edge, and text on the strong fill.
 ACTION_COLORS = {
-    "blue": ("#23467D", "#DCE8F9", "#526F9A", SURFACE),
-    "green": ("#216047", "#D9EBE0", "#487B63", SURFACE),
-    "yellow": ("#EAC46B", "#F7E7C0", "#95712D", "#382809"),
-    "red": ("#972C3D", "#F3DCE3", "#AB5362", SURFACE),
+    "blue": ("#23467D", "#DCE8F9", "#B9CBE4", SURFACE),
+    "green": ("#216047", "#D9EBE0", "#B8D3C5", SURFACE),
+    "yellow": ("#EAC46B", "#F7E7C0", "#DDC38D", "#382809"),
+    "red": ("#972C3D", "#F3DCE3", "#DDBAC6", SURFACE),
 }
 
 
@@ -56,8 +57,8 @@ def action_styles():
         base = f'QPushButton[actionRole="{role}"]'
         for selector, color, foreground, outline in (
             (base, tint, INK, edge),
-            (f'{base}[primary="true"]', fill, text, edge),
-            (f'{base}[chip="true"]:checked', "#BCD3F3", ACCENT, ACCENT),
+            (f'{base}[primary="true"]', fill, text, "transparent"),
+            (f'{base}[chip="true"]:checked', "#BCD3F3", ACCENT, "#9EB9DD"),
         ):
             for state, depth in (("", 100), (":hover", 103), (":pressed", 110)):
                 top = QColor(color).darker(depth).name()
@@ -94,9 +95,21 @@ QPushButton, QLineEdit, QPlainTextEdit, QComboBox, QTableWidget, QListWidget {
     border-radius: ${control_radius}px; selection-background-color: $selection; selection-color: $ink;
 }
 QPushButton, QLineEdit, QPlainTextEdit, QComboBox, QListWidget { border-color: $border; }
-QPushButton { padding: 7px 14px; min-height: 22px; }
+QPushButton { border-color: transparent; padding: 7px 14px; min-height: 22px; }
 QPushButton[chip="true"] { border-radius: ${pill_radius}px; padding: 4px 12px; }
 $buttons
+QPushButton[actionRole="disclosure"] {
+    text-align: left; padding: 5px 10px; color: $muted;
+    background: $quiet_hover; border-color: transparent;
+}
+QPushButton[actionRole="disclosure"]:hover { background: $selection; color: $ink; }
+QPushButton[actionRole="disclosure"]:pressed { background: #D4E2F4; }
+QPushButton[actionRole="disclosure"]:checked { background: $selection; color: $accent; }
+QPushButton[actionRole="disclosure"]:focus { border-color: $focus; }
+QPushButton[actionRole="disclosure"][inline="true"] { background: transparent; padding: 3px 6px; }
+QPushButton[actionRole="disclosure"][inline="true"]:hover,
+QPushButton[actionRole="disclosure"][inline="true"]:checked { background: $quiet_hover; }
+QPushButton[actionRole="disclosure"][inline="true"]:pressed { background: $selection; }
 QPushButton[nav="true"] { text-align: left; background: transparent; border-color: transparent; color: $ink; }
 QPushButton[nav="true"]:hover { background: $quiet_hover; }
 QPushButton[nav="true"]:checked { background: $selection; color: $accent; }
@@ -249,31 +262,17 @@ def draw_icon(painter, name, color):
                 stroke((8, 5), (8, 8), (11, 8))
         case "saved":
             stroke((2.5, 8), (6.2, 11.5), (13.5, 4))
-        case "folder":
-            stroke((2, 13), (2, 4), (6.5, 4), (8, 6), (14, 6), (14, 13), (2, 13))
-        case "review":
-            painter.drawRoundedRect(QRectF(3, 2, 10, 12), 1, 1)
-            stroke((5.5, 6), (10.5, 6))
-            stroke((5.5, 9), (10.5, 9))
-        case "export":
-            stroke((8, 2), (8, 10))
-            stroke((5, 7), (8, 10), (11, 7))
-            stroke((2, 11), (2, 14), (14, 14), (14, 11))
-        case "back":
-            stroke((10, 3.5), (5, 8), (10, 12.5))
-        case "closed":
-            stroke((6, 3.5), (11, 8), (6, 12.5))
-        case "open":
-            stroke((3.5, 6), (8, 11), (12.5, 6))
 
 
 @cache
 def icon(name, color=MUTED):
+    asset = Path(__file__).with_name("icons") / f"{name}.svg"
+    svg = asset.read_bytes().replace(b"currentColor", color.encode("ascii"))
     image = QPixmap(32, 32)
     image.setDevicePixelRatio(2)
     image.fill(Qt.GlobalColor.transparent)
     painter = QPainter(image)
-    draw_icon(painter, name, color)
+    QSvgRenderer(svg).render(painter, QRectF(0, 0, 16, 16))
     painter.end()
     return QIcon(image)
 
@@ -334,13 +333,13 @@ def set_badge(widget, text, tone=""):
     refresh_style(widget)
 
 
-def button(text, slot=None, *, primary=False, role="blue", glyph=None):
+def button(text, slot=None, *, primary=False, role="blue", icon_name=None):
     widget = QPushButton(text)
     widget.setProperty("primary", primary)
     widget.setProperty("actionRole", role)
     widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-    if glyph:
-        widget.setIcon(icon(glyph))
+    if icon_name:
+        widget.setIcon(icon(icon_name, SURFACE if primary and role in {"blue", "green", "red"} else MUTED))
         widget.setIconSize(QSize(16, 16))
     widget.setAutoDefault(False)
     if slot:
@@ -369,22 +368,23 @@ class SourcePicker(QComboBox):
         super().paintEvent(event)
         painter = QPainter(self)
         painter.translate(self.width() - 23, (self.height() - 16) / 2)
-        draw_icon(painter, "open", MUTED)
+        icon("chevron-down").paint(painter, 0, 0, 16, 16)
 
 
 class Disclosure(QWidget):
-    def __init__(self, title="Details"):
+    def __init__(self, title="Details", *, inline=False):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(SPACE)
-        self.toggle = button(title, glyph="closed")
+        self.toggle = button(title, role="disclosure", icon_name="chevron-right")
+        self.toggle.setProperty("inline", inline)
         self.toggle.setCheckable(True)
         self.toggle.toggled.connect(self.set_expanded)
-        layout.addWidget(self.toggle, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.toggle, alignment=Qt.AlignmentFlag.AlignLeft if inline else Qt.AlignmentFlag(0))
         self.content = QWidget()
         self.body = QVBoxLayout(self.content)
-        self.body.setContentsMargins(0, 0, 0, 0)
+        self.body.setContentsMargins(GAP, TIGHT, GAP, SPACE)
         self.body.setSpacing(SPACE)
         layout.addWidget(self.content, 1)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -392,14 +392,14 @@ class Disclosure(QWidget):
 
     def set_expanded(self, expanded):
         self.content.setVisible(expanded)
-        self.toggle.setIcon(icon("open" if expanded else "closed"))
+        self.toggle.setIcon(icon("chevron-down" if expanded else "chevron-right"))
         if self.toggle.isChecked() != expanded:
             self.toggle.setChecked(expanded)
 
 
 class Details(Disclosure):
-    def __init__(self, text=""):
-        super().__init__()
+    def __init__(self, text="", *, inline=False):
+        super().__init__(inline=inline)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         self.value = label(muted=True)
         self.value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)

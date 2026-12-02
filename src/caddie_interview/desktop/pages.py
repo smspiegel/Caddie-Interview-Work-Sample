@@ -99,21 +99,20 @@ class DocumentsPage(QWidget):
                 account and account.declared_row_count is not None
                 and account.observed_row_count < account.declared_row_count
             ):
-                item = QWidget()
+                item = QWidget(objectName="statementFollowUp")
+                item.setProperty("paper", True)
                 item_layout = QVBoxLayout(item)
-                item_layout.setContentsMargins(0, 0, 0, 0)
-                item_layout.setSpacing(TIGHT)
+                item_layout.setContentsMargins(GAP, GAP, GAP, GAP)
+                item_layout.setSpacing(SPACE)
                 item_layout.addWidget(label(f"Bank account {statement.account_code}", strong=True))
                 gap = status_label()
                 status(gap, STATEMENT_INCOMPLETE_TITLE, "warning")
                 item_layout.addWidget(gap)
-                actions = QHBoxLayout()
-                actions.setSpacing(SPACE)
-                actions.addWidget(button("Review statement",
-                                             lambda _checked=False, code=statement.account_code: self.open_bank(code),
-                                             role="yellow"), alignment=Qt.AlignmentFlag.AlignTop)
-                actions.addWidget(Details("\n".join(reversed(info))), 1)
-                item_layout.addLayout(actions)
+                item_layout.addWidget(Details("\n".join(reversed(info))))
+                action = button("Review statement",
+                                lambda _checked=False, code=statement.account_code: self.open_bank(code),
+                                role="yellow", icon_name="file-search")
+                item_layout.addWidget(action, alignment=Qt.AlignmentFlag.AlignRight)
                 self.follow_up_layout.addWidget(item)
         self.follow_up.setVisible(bool(self.follow_up_layout.count()))
 
@@ -192,11 +191,11 @@ class ExportPage(QWidget):
         self.pdf = label("Vendor spend report (.pdf)")
         review_layout.addWidget(self.destination)
         self.folder = None
-        self.open_folder = button("Open output folder", self.reveal_folder, glyph="folder")
+        self.open_folder = button("Open output folder", self.reveal_folder, icon_name="folder-open")
         self.open_folder.hide()
-        review_layout.addWidget(self.open_folder, alignment=Qt.AlignmentFlag.AlignLeft)
         review_layout.addWidget(self.workbook)
         review_layout.addWidget(self.pdf)
+        review_layout.addWidget(self.open_folder, alignment=Qt.AlignmentFlag.AlignRight)
         review_layout.addWidget(rule())
         review_layout.addWidget(heading("Evidence and sign-off"))
         outstanding, acknowledged = review_counts(snapshot)
@@ -217,8 +216,8 @@ class ExportPage(QWidget):
         self.signoff_guidance = label(message, muted=True)
         review_layout.addWidget(self.signoff_guidance)
         if snapshot.exceptions:
-            review_layout.addWidget(button("Review exceptions", open_exceptions, glyph="review"),
-                                    alignment=Qt.AlignmentFlag.AlignLeft)
+            review_layout.addWidget(button("Review exceptions", open_exceptions, icon_name="file-search"),
+                                    alignment=Qt.AlignmentFlag.AlignRight)
         review_layout.addStretch()
         self.columns.addWidget(self.review, 4)
         outer.addWidget(scrolled(canvas))

@@ -527,3 +527,50 @@ def test_workflow_buttons_have_semantic_roles(qt):
         assert window.retry.property("actionRole") == "red"
     finally:
         window.close()
+
+
+def test_documents_statement_action_anchors_to_card_edge(qt):
+    from PySide6.QtCore import QPoint
+
+    from caddie_interview.desktop import CloseWindow
+    from caddie_interview.desktop.ui_kit import GAP
+
+    coordinator = FixtureCoordinator()
+    coordinator.snapshot, _ = october_close()
+    window = CloseWindow(coordinator, OCTOBER)
+    window.resize(1220, 790)
+    window.show()
+    try:
+        qt.processEvents()
+        controls = window.documents.follow_up.findChildren(QPushButton)
+        action = next(b for b in controls if b.text() == "Review statement")
+        disclosure = next(b for b in controls if b.text() == "Details")
+        frame = action.parentWidget()
+        assert disclosure.property("actionRole") == "disclosure"
+        assert frame.objectName() == "statementFollowUp"
+        assert frame.width() - action.mapTo(frame, QPoint(action.width(), 0)).x() == GAP
+        assert action.y() > disclosure.mapTo(frame, QPoint(0, 0)).y()
+    finally:
+        window.close()
+
+
+def test_statement_extraction_checks_saved_rows_against_source(qt, tmp_path):
+    from caddie_interview.contracts import BankLine
+    from caddie_interview.coordinator import Coordinator
+    from caddie_interview.desktop.review import StatementExtraction
+    from caddie_interview.workspace import Workspace
+
+    snapshot, sources = october_close()
+    captured = snapshot.reconciliation.statements[0]
+    line = BankLine("oct:row", date(2026, 10, 4), "Clinic deposit", 418000, None,
+                    SourceRef(captured.source.source_id, "page 1, line 4"))
+    workspace = Workspace(tmp_path / "close.sqlite")
+    workspace.save(snapshot, sources)
+    dialog = StatementExtraction(Coordinator(workspace), replace(captured, rows=(line,)), "oct-operating.pdf")
+    grid = dialog.findChild(QTableWidget, "statementTransactions")
+    assert grid.rowCount() == 1
+    assert [grid.item(0, col).text() for col in range(grid.columnCount())] == [
+        "2026-10-04", "Clinic deposit", "$4,180.00", "Unavailable", "page 1, line 4",
+    ]
+    from PySide6.QtPdfWidgets import QPdfView
+    assert dialog.findChild(QPdfView).document().pageCount() == 1

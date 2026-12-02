@@ -2,9 +2,11 @@
 
 from calendar import monthrange
 from collections import Counter
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
+from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
@@ -147,7 +149,24 @@ class Coordinator:
         snapshot = self.workspace.revision(scope, revision_id)
         if snapshot is None:
             raise ValueError(f"Unknown revision: {revision_id}")
-        return export(snapshot, destination / snapshot.revision_id)
+        export_day = date.today().isoformat()
+        for number in count(1):
+            folder = destination / (export_day if number == 1 else f"{export_day} ({number})")
+            try:
+                folder.mkdir(parents=True)
+            except FileExistsError:
+                continue
+            break
+
+        try:
+            return export(snapshot, folder)
+        except Exception:
+            # The renderer only writes these two files to the folder we reserved.
+            with suppress(OSError):
+                (folder / "close.xlsx").unlink(missing_ok=True)
+                (folder / "close.pdf").unlink(missing_ok=True)
+                folder.rmdir()
+            raise
 
     def backup(self, destination: Path) -> None:
         self.workspace.backup(destination)
@@ -231,6 +250,7 @@ class Coordinator:
             exceptions=tuple(exceptions.values()),
             decisions=decisions,
             contracts=tuple(contracts.values()),
+            invoices=data.invoices,
         )
         if progress:
             progress("Saving the checked draft to the workspace", 0, 0)

@@ -19,12 +19,12 @@ from ..contracts import DRAFT
 from .jobs import LocalJob
 from .pages import DocumentsPage, ExportPage
 from .review import (
-    DEMO_REVIEWER, FinalizeDialog, RecordDialog, ReviewSection, choose_evidence, review_counts, review_tabs,
+    DEMO_REVIEWER, FinalizeDialog, RecordDialog, ReviewSection, acknowledged_ids, choose_evidence, review_counts, review_tabs,
 )
 from .settings import WorkspaceSettings
 from .ui_kit import (
-    GAP, INSET, SPACE, TIGHT, Details, WorkflowStep, apply_theme, badge, busy_indicator, button, confirm, feedback_tone,
-    heading, icon, label, refresh_style, rule, scrolled, set_badge, status, status_label,
+    GAP, INSET, SPACE, TIGHT, Details, WorkflowStep, apply_theme, busy_indicator, button, confirm, feedback_tone,
+    heading, icon, label, refresh_style, rule, scrolled, status, status_label,
 )
 
 
@@ -53,6 +53,7 @@ class CloseWindow(QMainWindow):
         self.failed_job = None
         self.backup = None
         self.opened_stops = set()
+        self.skipped_records = set()
         self.setWindowTitle("Clinic Close")
         self.resize(1280, 800)
         apply_theme(self)
@@ -85,16 +86,6 @@ class CloseWindow(QMainWindow):
         for stop in self.navigation:
             self.nav_group.addWidget(stop, 1)
         side.addStretch()
-        self.rail_status = QWidget()
-        rail_status = QVBoxLayout(self.rail_status)
-        rail_status.setContentsMargins(0, 0, 0, 0)
-        rail_status.setSpacing(SPACE)
-        rail_status.addWidget(rule())
-        self.sidebar_status = label(strong=True)
-        self.sidebar_gaps = badge()
-        rail_status.addWidget(self.sidebar_status)
-        rail_status.addWidget(self.sidebar_gaps, alignment=Qt.AlignmentFlag.AlignLeft)
-        side.addWidget(self.rail_status)
         shell.addWidget(sidebar)
 
         canvas = QWidget(objectName="canvas")
@@ -207,7 +198,7 @@ class CloseWindow(QMainWindow):
         self.sidebar.setProperty("compact", compact)
         self.sidebar.style().unpolish(self.sidebar)
         self.sidebar.style().polish(self.sidebar)
-        for item in (self.brand, self.brand_rule, self.rail_status):
+        for item in (self.brand, self.brand_rule):
             item.setVisible(not compact)
         self.settings.setText("Workspace…" if compact else "Workspace settings…")
         margin = GAP if compact else INSET
@@ -257,7 +248,12 @@ class CloseWindow(QMainWindow):
             if section == ReviewSection.FINDINGS:
                 outstanding, acknowledged = review_counts(snapshot)
                 if outstanding:
-                    guidance = f"{outstanding} open · {acknowledged} acknowledged. {guidance}"
+                    acknowledged_findings = acknowledged_ids(snapshot)
+                    skipped = sum(issue.id in self.skipped_records and issue.id not in acknowledged_findings
+                                  for issue in snapshot.exceptions)
+                    open_count = f"{outstanding} open" + (f", including {skipped} skipped" if skipped else "")
+                    reviewed_count = f" {acknowledged} acknowledged." if acknowledged else ""
+                    guidance = f"{open_count}.{reviewed_count} {guidance}"
                 else:
                     guidance = f"{acknowledged} acknowledged. The export will disclose evidence gaps." if acknowledged else (
                         "No open findings. Continue to check the report preview."
@@ -304,15 +300,6 @@ class CloseWindow(QMainWindow):
         self.finalize_action.setVisible(index == 2 and snapshot.state == DRAFT)
         self.finalize_action.setEnabled(available)
         self.feedback.setVisible(bool(self.status.text()))
-        if snapshot:
-            outstanding, _ = review_counts(snapshot)
-            self.sidebar_status.setText(snapshot.state)
-            findings = f"{outstanding} {'finding' if outstanding == 1 else 'findings'} to review"
-            sidebar_text = (findings if outstanding else "No open findings") if index != 0 else ""
-            set_badge(self.sidebar_gaps, sidebar_text, "warning" if outstanding else "")
-        else:
-            self.sidebar_status.setText("No saved close")
-            set_badge(self.sidebar_gaps, "")
         self.reflow_stage()
 
     def advance(self):
@@ -376,7 +363,8 @@ class CloseWindow(QMainWindow):
             self.export_location = self.export_result = None
         self.snapshot = snapshot
         self.documents.load_snapshot(snapshot)
-        review = review_tabs(snapshot, self.coordinator, self.inspect, self.attach)
+        review = review_tabs(snapshot, self.coordinator, self.inspect, self.attach,
+                             self.skipped_records, self.mark_skipped)
         review.currentChanged.connect(self.update_controls)
         for index in range(review.count()):
             review.widget(index).inspector_changed.connect(self.update_controls)
@@ -410,12 +398,23 @@ class CloseWindow(QMainWindow):
         if key is not None:
             self.pages.currentWidget().currentWidget().select_record(key, reveal=True)
 
+    def mark_skipped(self, key):
+        self.skipped_records.add(key)
+        tabs = self.pages.widget(1)
+        for position in range(tabs.count()):
+            page = tabs.widget(position)
+            for index, record in enumerate(page.records):
+                if record.key == key:
+                    page.refresh_status(index)
+        self.update_controls()
+
     def inspect(self, record, *, reviewable=True):
         snapshot = self.snapshot
         dialog = RecordDialog(self.coordinator, snapshot, record.key, record.title, record.refs,
                               self, detail=record.detail, attachment=record.attachment,
                               attachment_target=record.attachment_target,
-                              reviewable=reviewable, facts=record.facts, issues=record.issues, details=record.details)
+                              reviewable=reviewable, facts=record.facts, issues=record.issues, details=record.details,
+                              mark_skipped=self.mark_skipped if reviewable else None)
         if dialog.exec() and dialog.operation:
             operation, *args = dialog.operation
             if operation == "attach_evidence":
@@ -455,7 +454,7 @@ class CloseWindow(QMainWindow):
         snapshot = self.snapshot
         dialog = FinalizeDialog(snapshot, self)
         if dialog.exec():
-            reviewer = dialog.reviewer.text().strip()
+            reviewer = dialog.reviewer
             ids = tuple(issue.id for issue in snapshot.exceptions)
             self.start_job("Finalize reviewed revision",
                            lambda: self.mutate(snapshot, "finalize", reviewer, ids),

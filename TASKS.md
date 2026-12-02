@@ -26,6 +26,7 @@
 
 ## Done
 
+- Improve desktop evidence review, findings, finalization, and dated export folders. See [REQ-15](REQUIREMENTS.md).
 - Show Documents check status and the full source list in two columns. See [REQ-14](REQUIREMENTS.md).
 - Guide the desktop through source checks, ordered review sections, and export. See [REQ-13](REQUIREMENTS.md).
 - Fit desktop evidence panels, review tables, and disclosures to their content across laptop, compact, and maximized layouts.

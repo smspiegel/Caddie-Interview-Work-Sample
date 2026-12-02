@@ -16,7 +16,7 @@ Bank reconciliation and invoice validation can start once their inputs are ready
 
 ## Desktop review path
 
-The desktop shows a connected path through Documents, Bank, Invoices, Contracts, Findings, and Export. It runs down the sidebar on wide windows and across the top on compact windows. The active stop is highlighted and the line tracks sections opened in the current session. Each section names what to check and where the next action goes. Back actions and the path allow revisiting evidence. Finding status changes through recorded review actions. Findings summarize open items and acknowledgments before export. Draft export can retain open findings. Finalization uses the acknowledgment and disclosure already required by the coordinator.
+The desktop shows a connected path through Documents, Bank, Invoices, Contracts, Findings, and Export. It runs down the sidebar on wide windows and across the top on compact windows. The active stop is highlighted and the line tracks sections opened in the current session. Each section names what to check and where the next action goes. Back actions and the path allow revisiting evidence. Acknowledgment changes finding status through a recorded decision. Skip marks the record in the current desktop session and leaves its findings open for finalization. Findings summarize open items and acknowledgments before export. Draft export can retain open findings. Finalization uses the acknowledgment and disclosure already required by the coordinator.
 
 Documents shows the check result, a short statement coverage cue when relevant, and the source file list. The file total counts inventory entries. Finding counts belong to review and retain their own meaning.
 
@@ -37,7 +37,7 @@ Workflows pass record IDs and results through the local database. A new month re
 
 Each revision has an active packet for reprocessing. Carried references resolve source bytes by content hash across the workspace, so an agreement can remain traceable through later closes without being imported again.
 
-The desktop previews a bounded range of saved Excel evidence around a cited cell. Saving a copy writes the original bytes. The demo profile supplies Dana as the reviewer when the operator acknowledges a finding and enters a reason.
+The desktop previews a bounded range of saved Excel evidence around a cited cell. Checked revisions preserve extracted invoice items for comparison with the ledger postings linked to that invoice. The UI shows source references for both evidence sets. Saving a copy writes the original bytes. The demo profile supplies Dana as the reviewer when the operator acknowledges a finding and enters a reason.
 
 For the pilot, assume one operator uses a workspace at a time. A recorded reviewer name supports the audit trail. Verifying identities independently would be a separate design choice.
 
@@ -59,7 +59,7 @@ Test recovery with a corrupt workspace, an interrupted backup, and an unavailabl
 | Close workbook, XLSX | Account reconciliation detail, invoice register, contract comparisons, exceptions, and source references |
 | Evidence ZIP, optional | Source documents referenced by the selected report revision and an index for tracing its figures |
 
-Save each export to a folder Dana chooses. Draft exports show the period, revision, and open exceptions. Dana can acknowledge the disclosed gaps and finalize both files as **Finalized with evidence exceptions**. Finalization locks the reviewed revision. The app can re-save that revision's exports without recalculating them from a newer contract or ledger. A client export and a restorable workspace backup serve different purposes.
+Save exports under the operator’s local calendar date inside the folder Dana chooses. Same-day repeats use a numbered suffix to preserve earlier files. Draft exports show the period, revision, and open exceptions. Dana can acknowledge the disclosed gaps and finalize both files as **Finalized with evidence exceptions**. Finalization locks the reviewed revision. The app can re-save that revision's exports without recalculating them from a newer contract or ledger. A client export and a restorable workspace backup serve different purposes.
 
 ## Contract versions
 

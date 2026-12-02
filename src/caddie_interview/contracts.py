@@ -305,6 +305,7 @@ class CloseSnapshot:
     decisions: tuple[Decision, ...] = ()
     contracts: tuple[ContractVersion, ...] = ()
     parent_revision_id: str | None = None
+    invoices: tuple[Invoice, ...] | None = None
 
 
 @dataclass(frozen=True)

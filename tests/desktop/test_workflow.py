@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 from time import monotonic, sleep
 
@@ -109,7 +110,7 @@ def test_draft_export_uses_reviewed_revision_even_after_latest_changes(qt, tmp_p
 
 def test_finalize_requires_explicit_disclosure_and_exports_locked_revision(qt, tmp_path, monkeypatch):
     from PySide6.QtCore import QTimer
-    from PySide6.QtWidgets import QCheckBox, QFileDialog, QLineEdit, QPushButton
+    from PySide6.QtWidgets import QCheckBox, QFileDialog, QPushButton
 
     from caddie_interview.desktop import CloseWindow
 
@@ -126,7 +127,6 @@ def test_finalize_requires_explicit_disclosure_and_exports_locked_revision(qt, t
         dialog = qt.activeModalWidget()
         checks = dialog.findChildren(QCheckBox)
         action = dialog.findChild(QPushButton, "confirmAction")
-        dialog.findChild(QLineEdit).setText("Dana")
         observed.append((action.isEnabled(), checks[0].accessibleName(), coordinator.calls.copy()))
         checks[0].click()
         action.click()
@@ -252,7 +252,7 @@ def test_attachment_cancel_preserves_record_and_confirmation_applies_it(qt, tmp_
     wait_until(grid.hasFocus)
     QTest.keyClick(grid, Qt.Key.Key_Tab)
     opener = qt.focusWidget()
-    assert opener.text() == "Open selected record"
+    assert opener.text() == "Open finding"
     QTimer.singleShot(0, attach)
     QTest.keyClick(opener, Qt.Key.Key_Space)
     wait_until(lambda: window.snapshot.revision_id == "updated")
@@ -281,7 +281,7 @@ def test_real_coordinator_desktop_export_writes_both_from_the_saved_revision(qt,
     window.primary.click()
     wait_until(lambda: window.job is None)
     assert "Draft export" in window.status.text(), window.status.text()
-    artifacts = tmp_path / snapshot.revision_id
+    artifacts = tmp_path / date.today().isoformat()
     workbook_path, = artifacts.glob("*.xlsx")
     pdf_path, = artifacts.glob("*.pdf")
     workbook = load_workbook(workbook_path, read_only=True)

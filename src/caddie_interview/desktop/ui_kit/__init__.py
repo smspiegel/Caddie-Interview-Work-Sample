@@ -1,6 +1,7 @@
 """Shared Qt Widgets for the close."""
 
 from functools import cache
+from itertools import islice
 from pathlib import Path
 from string import Template
 
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QHBoxLayout,
     QLabel,
+    QListView,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -41,7 +43,8 @@ TYPE_SCALE = {"title": 1.6, "section": 1.25}
 DEMO_FAMILY = "Hedvig Letters Sans"
 TIGHT, SPACE, GAP, INSET = 4, 8, 16, 24
 TONE_INK = {"warning": "#735018", "error": "#A12836", "saved": "#246045", "working": "#344A68"}
-TONE_FILL = {"warning": "#FFF2D7", "error": "#FDEBED", "saved": "#E9F5EE", "working": "#E8EFFB"}
+STATUS_ICONS = {"acknowledged": "user-round", "skipped": "skip-forward"}
+TONE_FILL = {"acknowledged": "#DFEAFC", "skipped": "#DFEAFC", "warning": "#FFF2D7", "error": "#FDEBED", "saved": "#E9F5EE", "working": "#E8EFFB"}
 
 # Strong fill, supporting tint, and text on the strong fill.
 ACTION_COLORS = {
@@ -88,6 +91,7 @@ QLabel[tone="saved"] { color: $ink; }
 QLabel[tone="warning"] { color: $ink; }
 QLabel[tone="working"] { color: $working; }
 QLabel[badge="true"] { color: $muted; }
+QLabel[badge="true"][tone="acknowledged"], QLabel[badge="true"][tone="skipped"] { color: $accent; }
 QLabel[badge="true"][tone="warning"], QLabel[badge="true"][tone="saved"],
 QLabel[badge="true"][tone="error"], QLabel[badge="true"][tone="working"] { color: $ink; }
 QPushButton, QLineEdit, QComboBox {
@@ -129,6 +133,11 @@ QLineEdit { placeholder-text-color: $muted; }
 QComboBox::drop-down { width: 24px; border: 0; }
 QComboBox::down-arrow { image: none; }
 QComboBox:hover { background: $quiet_hover; }
+QComboBox QAbstractItemView {
+    background: $surface; color: $ink;
+    selection-background-color: $selection; selection-color: $ink; padding: 4px;
+}
+QComboBox QAbstractItemView::item { padding: 5px 7px; }
 QHeaderView::section {
     background: $canvas; color: $ink; font-weight: 600; border: 0;
     border-bottom: 1px solid $divider; padding: 7px 8px;
@@ -378,6 +387,8 @@ class BadgeLabel(QLabel):
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(TONE_FILL.get(tone, QUIET_HOVER)))
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), self.height() / 2, self.height() / 2)
+        if icon_name := STATUS_ICONS.get(tone):
+            icon(icon_name, ACCENT).paint(painter, 9, (self.height() - 14) // 2, 14, 14)
         painter.end()
         super().paintEvent(event)
 
@@ -392,6 +403,7 @@ def badge(text="", tone=""):
 
 
 def set_badge(widget, text, tone=""):
+    widget.setContentsMargins(28 if tone in STATUS_ICONS else 10, 3, 10, 3)
     widget.setText(text)
     widget.setProperty("tone", tone)
     widget.setVisible(bool(text))
@@ -483,6 +495,12 @@ def chip(text):
 
 
 class SourcePicker(QComboBox):
+    def __init__(self):
+        super().__init__()
+        self.setStyleSheet("QComboBox { combobox-popup: 0; }")
+        self.setView(QListView(self))
+        self.setMaxVisibleItems(8)
+
     def paintEvent(self, event):
         super().paintEvent(event)
         painter = QPainter(self)
@@ -549,7 +567,15 @@ def dialog_layout(dialog, title, description="", *, file_path=None):
 class WorkpaperTable(QTableWidget):
     def fit_rows(self):
         header = self.horizontalHeader()
-        self.setMaximumHeight(header.sizeHint().height() + self.verticalHeader().length() + 2)
+        header_height = max(header.height(), header.sizeHint().height())
+        rows_height = self.verticalHeader().length()
+        horizontal = self.horizontalScrollBar()
+        scrollbar = horizontal.sizeHint().height() if horizontal.isVisible() else 0
+        full_height = header_height + rows_height + scrollbar + 2
+        visible_rows = (self.rowHeight(row) for row in range(self.rowCount()) if not self.isRowHidden(row))
+        minimum = header_height + sum(islice(visible_rows, 4)) + scrollbar + 2
+        self.setMinimumHeight(full_height if self.property("showAllRows") else min(full_height, minimum))
+        self.setMaximumHeight(full_height)
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.currentRow() >= 0:
@@ -569,7 +595,8 @@ def set_cell_badge(item, tone):
 class TableBadgeDelegate(QStyledItemDelegate):
     def sizeHint(self, option, index):
         hint = super().sizeHint(option, index)
-        return hint + QSize(18, 2) if index.data(BADGE_ROLE) is not None else hint
+        tone = index.data(BADGE_ROLE)
+        return hint + QSize(36 if tone in STATUS_ICONS else 18, 2) if tone is not None else hint
 
     def paint(self, painter, option, index):
         tone = index.data(BADGE_ROLE)
@@ -581,7 +608,9 @@ class TableBadgeDelegate(QStyledItemDelegate):
         text, base.text = base.text, ""
         base.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, base, painter, base.widget)
         height = base.fontMetrics.height() + 4
-        width = min(max(1, base.rect.width() - 12), base.fontMetrics.horizontalAdvance(text) + 18)
+        icon_name = STATUS_ICONS.get(tone)
+        icon_width = 18 if icon_name else 0
+        width = min(max(1, base.rect.width() - 12), base.fontMetrics.horizontalAdvance(text) + 18 + icon_width)
         pill = QRectF(base.rect.left() + 8, base.rect.center().y() - height / 2, width, height)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -589,9 +618,12 @@ class TableBadgeDelegate(QStyledItemDelegate):
         painter.setBrush(QColor(TONE_FILL.get(tone, QUIET_HOVER)))
         painter.drawRoundedRect(pill, height / 2, height / 2)
         painter.setFont(base.font)
-        painter.setPen(QColor(INK))
-        painter.drawText(pill, Qt.AlignmentFlag.AlignCenter,
-                         base.fontMetrics.elidedText(text, Qt.TextElideMode.ElideRight, max(1, width - 12)))
+        painter.setPen(QColor(ACCENT if icon_name else INK))
+        if icon_name:
+            icon(icon_name, ACCENT).paint(painter, int(pill.left() + 8), int(pill.center().y() - 7), 14, 14)
+        text_rect = pill.adjusted(icon_width, 0, 0, 0)
+        painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter,
+                         base.fontMetrics.elidedText(text, Qt.TextElideMode.ElideRight, max(1, width - 12 - icon_width)))
         painter.restore()
 
 
@@ -623,7 +655,10 @@ def table(name, headings, rows, amounts=(), *, fit=False):
     reflow = QTimer(widget, singleShot=True)
     reflow.timeout.connect(widget.resizeRowsToContents)
     if fit:
+        widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         widget.verticalHeader().geometriesChanged.connect(widget.fit_rows)
+        widget.horizontalScrollBar().rangeChanged.connect(lambda *_: widget.fit_rows())
+        reflow.timeout.connect(widget.fit_rows)
         widget.fit_rows()
     header.sectionResized.connect(lambda *_: reflow.start())
     return widget

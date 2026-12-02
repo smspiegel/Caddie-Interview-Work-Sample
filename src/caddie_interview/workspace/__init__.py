@@ -146,7 +146,9 @@ def _deserialize_snapshot(text):
     payload = json.loads(text)
     if payload.get("schema_version") != SNAPSHOT_SCHEMA_VERSION:
         raise ValueError("Unsupported snapshot schema version")
-    return _from_dataclass(CloseSnapshot, payload["snapshot"])
+    snapshot = payload["snapshot"]
+    snapshot.setdefault("invoices", None)
+    return _from_dataclass(CloseSnapshot, snapshot)
 
 
 def _cleanup_temp(path):

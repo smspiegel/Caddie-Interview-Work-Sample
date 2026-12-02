@@ -169,6 +169,7 @@ def test_first_run_uses_opening_payables_and_next_period_uses_one_finalized_carr
     september = coordinator.finalize(SCOPE, "Dana", ("missing-gross",))
     september_export = coordinator.export(SCOPE, september.revision_id, tmp_path / "reports")
     original = tuple(path.read_bytes() for path in (september_export.workbook, september_export.pdf))
+    assert september_export.workbook.parent.name == date.today().isoformat()
 
     october = Scope("lakeshore", "2026-10")
     other_clinic = Scope("other", "2026-10")
@@ -185,6 +186,7 @@ def test_first_run_uses_opening_payables_and_next_period_uses_one_finalized_carr
     october_close = coordinator.finalize(october, "Dana", ())
     october_export = coordinator.export(october, october_close.revision_id, tmp_path / "reports")
     assert october_export.revision_id == october_close.revision_id
+    assert october_export.workbook.parent.name == f"{september_export.workbook.parent.name} (2)"
     assert tuple(path.read_bytes() for path in (september_export.workbook, september_export.pdf)) == original
 
     november = coordinator.run(october_packet, Scope("lakeshore", "2026-11"))
@@ -333,3 +335,25 @@ def test_complete_bank_replacement_opens_draft_and_preserves_finalized_packet(
     assert workspace.revision(SCOPE, finalized.revision_id) == finalized
     assert workspace.sources(SCOPE, finalized.revision_id) == files
     assert coordinator.run(packet, SCOPE).reconciliation.statements == updated.reconciliation.statements
+
+
+def test_retry_export_reuses_date_after_write_failure(workflow_modules, tmp_path, monkeypatch):
+    coordinator = coordinator_for(workflow_modules)
+    snapshot = coordinator.run(packet_at(tmp_path, "september"), SCOPE)
+    reports = tmp_path / "reports"
+    exports = import_module("caddie_interview.exports")
+    render = exports.export
+
+    def fail_after_workbook(snapshot, folder):
+        (folder / "close.xlsx").write_text("partial")
+        raise OSError("PDF unavailable")
+
+    monkeypatch.setattr(exports, "export", fail_after_workbook)
+    with pytest.raises(OSError, match="PDF unavailable"):
+        coordinator.export(SCOPE, snapshot.revision_id, reports)
+    assert list(reports.iterdir()) == []
+
+    monkeypatch.setattr(exports, "export", render)
+    result = coordinator.export(SCOPE, snapshot.revision_id, reports)
+    assert result.workbook.parent == reports / date.today().isoformat()
+    assert result.pdf.parent == result.workbook.parent

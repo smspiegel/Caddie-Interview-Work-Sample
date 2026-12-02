@@ -105,7 +105,7 @@ def test_second_month_documents_show_files_and_check_result(qt, tmp_path, monkey
     assert "Source files (4)" in entries
     assert "Missing page 2" not in entries and "8 of 12" not in entries
     assert window.documents.title.text() == "Checks complete. Draft saved."
-    assert not window.sidebar_gaps.isVisible()
+    assert "outstanding" not in texts(window.sidebar)
     assert window.primary.text() == "Review bank"
     window.close()
 
@@ -176,14 +176,15 @@ def test_second_month_export_counts_acknowledged_gaps_and_uses_one_destination(q
     window.export_nav.click()
     review = window.pages.currentWidget()
     summary = texts(review)
-    assert "Ready to save" in summary
-    assert "1 outstanding" in summary and "1 acknowledged" in summary
+    assert "Export files" in summary
+    assert "1 open" in summary and "1 acknowledged" in summary
     assert "draft" in summary and "disclose" in summary
     assert "october-reviewed-17" not in summary
-    disclosure = next(button for button in review.findChildren(QPushButton) if button.text() == "Details")
-    disclosure.click()
-    assert "october-reviewed-17" in texts(review)
-    disclosure.click()
+    assert all(button.text() != "Details" for button in review.findChildren(QPushButton))
+    opened = next(widget for widget in review.findChildren(QLabel) if widget.text() == "1 open")
+    acknowledged = next(widget for widget in review.findChildren(QLabel) if widget.text() == "1 acknowledged")
+    assert opened.y() == acknowledged.y()
+    assert acknowledged.property("tone") == "acknowledged"
     destinations = []
 
     def pick(*args):
@@ -194,7 +195,7 @@ def test_second_month_export_counts_acknowledged_gaps_and_uses_one_destination(q
     window.primary.click()
     wait_until(lambda: window.job is None)
     output = texts(review)
-    assert "Files saved" in output and "Ready to save" not in output
+    assert "Files saved" in output and "Export files" not in output
     assert len(destinations) == 1
     assert str(tmp_path) in output and "close.xlsx" in output and "close.pdf" in output
     assert coordinator.calls[-1] == ("export", OCTOBER, "october-reviewed-17", tmp_path)
@@ -475,6 +476,7 @@ def test_invoice_gap_skip_then_acknowledge_preserves_unverified_claim(qt):
     qt.processEvents()
     skip = next(b for b in page.inspector.findChildren(QPushButton) if b.text() == "Skip for now")
     skip.click()
+    assert page.grid.item(0, 2).text() == "Skipped"
     assert coordinator.calls == []
     page.select_record("bill:17")
     qt.processEvents()
@@ -496,7 +498,7 @@ def test_invoice_gap_skip_then_acknowledge_preserves_unverified_claim(qt):
     assert decision.reason == "Clearer copy requested"
     assert coordinator.snapshot.register[0].printed_gross.status == "unverified"
     page = window.pages.currentWidget().currentWidget()
-    assert page.grid.item(0, 1).text() == "Acknowledged"
+    assert page.grid.item(0, 2).text() == "Acknowledged"
     printed_status = next(label for label in page.inspector.findChildren(QLabel)
                           if label.accessibleName() == "Printed total evidence status")
     assert printed_status.text() == "Unverified"
@@ -569,8 +571,9 @@ def test_statement_extraction_checks_saved_rows_against_source(qt, tmp_path):
     grid = dialog.findChild(QTableWidget, "statementTransactions")
     assert grid.rowCount() == 1
     assert [grid.item(0, col).text() for col in range(grid.columnCount())] == [
-        "2026-10-04", "Clinic deposit", "$4,180.00", "Unavailable", "page 1, line 4",
+        "2026-10-04", "Clinic deposit", "$4,180.00", "Unavailable", "Page 1",
     ]
+    assert grid.item(0, 4).toolTip() == "page 1, line 4"
     from PySide6.QtPdfWidgets import QPdfView
     assert dialog.findChild(QPdfView).document().pageCount() == 1
 
@@ -656,3 +659,23 @@ def test_primary_guides_review_in_order_with_open_findings(qt):
         assert coordinator.calls == []
     finally:
         window.close()
+
+
+def test_short_table_fits_visible_rows_after_filtering(qt):
+    from caddie_interview.desktop.ui_kit import table
+
+    grid = table("Filtered accounts", ("Account", "Status"),
+                 [(str(i), "Needs review") for i in range(6)], fit=True)
+    for row in range(4):
+        grid.setRowHidden(row, True)
+    grid.fit_rows()
+    grid.resize(520, 400)
+    grid.show()
+    try:
+        qt.processEvents()
+        required = grid.horizontalHeader().height() + grid.rowHeight(4) + grid.rowHeight(5)
+        assert grid.minimumHeight() >= required
+        assert grid.viewport().height() >= grid.rowHeight(4) + grid.rowHeight(5)
+        assert grid.verticalScrollBar().maximum() == 0
+    finally:
+        grid.close()

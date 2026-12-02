@@ -8,9 +8,9 @@ from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QHeaderView, QVBoxLayout, QWidget
 
 from ..contracts import DRAFT
-from .review import Record, RecordList, claim_cells, coverage_text, review_counts
+from .review import STATEMENT_INCOMPLETE_TITLE, Record, RecordList, claim_cells, coverage_text, review_counts
 from .ui_kit import (
-    GAP, SPACE, TONE_INK, Details, Disclosure, badge, button, heading, label, rule, scrolled, set_badge,
+    GAP, SPACE, TIGHT, TONE_INK, Details, Disclosure, badge, button, heading, label, rule, scrolled, set_badge,
     set_cell_badge, status, status_label, table,
 )
 
@@ -42,7 +42,6 @@ class DocumentsPage(QWidget):
         counts.addStretch()
         text.addWidget(self.counts)
         self.details = Details()
-        text.addWidget(self.details)
 
         self.files = QWidget()
         self.files_layout = QVBoxLayout(self.files)
@@ -56,6 +55,7 @@ class DocumentsPage(QWidget):
         self.files_layout.addWidget(rule())
         self.inventory = Disclosure("File inventory")
         self.files_layout.addWidget(self.inventory, 1)
+        self.inventory.body.addWidget(self.details)
         self.grid = None
         layout.addWidget(self.files, 1)
         self.blank = QWidget()
@@ -66,13 +66,13 @@ class DocumentsPage(QWidget):
             self.title.setText("Source folder selected")
             self.caption.setText(str(folder))
         elif snapshot:
-            self.title.setText("Checks complete" if checked else "Saved close")
+            self.title.setText("Checks complete" if checked else "")
             self.caption.setText("Review the evidence gaps before finalizing. You can save a draft at any time."
                                  if checked else "Pick up the close and review the evidence on file.")
         else:
             self.title.setText("Start with the source folder")
             self.caption.setText("Choose the folder with this period’s bank statements, ledger, invoices, and contracts.")
-        self.details.setVisible(bool(snapshot) and folder is None)
+        self.title.setVisible(bool(self.title.text()))
         self.counts.setVisible(bool(snapshot) and folder is None)
         has_files = snapshot is not None and folder is None
         self.files.setVisible(has_files)
@@ -102,15 +102,18 @@ class DocumentsPage(QWidget):
                 item = QWidget()
                 item_layout = QVBoxLayout(item)
                 item_layout.setContentsMargins(0, 0, 0, 0)
-                item_layout.setSpacing(4)
+                item_layout.setSpacing(TIGHT)
                 item_layout.addWidget(label(f"Bank account {statement.account_code}", strong=True))
                 gap = status_label()
-                status(gap, info[1] if info[1].startswith("Missing") else "Statement transactions are incomplete", "warning")
+                status(gap, STATEMENT_INCOMPLETE_TITLE, "warning")
                 item_layout.addWidget(gap)
-                item_layout.addWidget(label(info[0], muted=True))
-                item_layout.addWidget(button("Review statement",
+                actions = QHBoxLayout()
+                actions.setSpacing(SPACE)
+                actions.addWidget(button("Review statement",
                                              lambda _checked=False, code=statement.account_code: self.open_bank(code),
-                                             quiet=True, glyph="review"), alignment=Qt.AlignmentFlag.AlignLeft)
+                                             role="yellow"), alignment=Qt.AlignmentFlag.AlignTop)
+                actions.addWidget(Details("\n".join(reversed(info))), 1)
+                item_layout.addLayout(actions)
                 self.follow_up_layout.addWidget(item)
         self.follow_up.setVisible(bool(self.follow_up_layout.count()))
 
@@ -145,7 +148,6 @@ class ExportPage(QWidget):
         super().__init__()
         self.is_draft = snapshot.state == DRAFT
         self.revision = snapshot.revision_id
-        self.requested_destination = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         canvas = QWidget(objectName="exportDetails")
@@ -186,14 +188,11 @@ class ExportPage(QWidget):
         review_layout.addWidget(rule())
         review_layout.addWidget(heading("Export files"))
         self.destination = label("Choose one folder when you export.", muted=True)
-        self.output_location = label("Saved in the reviewed revision’s subfolder.", muted=True)
-        self.output_location.hide()
         self.workbook = label("Close workbook (.xlsx)")
         self.pdf = label("Vendor spend report (.pdf)")
-        for item in (self.destination, self.output_location):
-            review_layout.addWidget(item)
+        review_layout.addWidget(self.destination)
         self.folder = None
-        self.open_folder = button("Open output folder", self.reveal_folder, quiet=True, glyph="folder")
+        self.open_folder = button("Open output folder", self.reveal_folder, glyph="folder")
         self.open_folder.hide()
         review_layout.addWidget(self.open_folder, alignment=Qt.AlignmentFlag.AlignLeft)
         review_layout.addWidget(self.workbook)
@@ -218,7 +217,7 @@ class ExportPage(QWidget):
         self.signoff_guidance = label(message, muted=True)
         review_layout.addWidget(self.signoff_guidance)
         if snapshot.exceptions:
-            review_layout.addWidget(button("Review exceptions", open_exceptions, quiet=True, glyph="review"),
+            review_layout.addWidget(button("Review exceptions", open_exceptions, glyph="review"),
                                     alignment=Qt.AlignmentFlag.AlignLeft)
         review_layout.addStretch()
         self.columns.addWidget(self.review, 4)
@@ -237,10 +236,8 @@ class ExportPage(QWidget):
     def show_destination(self, destination: Path):
         self.save_heading.setText("Ready to save")
         self.signoff_guidance.setText(self.signoff_prompt)
-        self.requested_destination = destination
         self.destination.setText(str(destination))
         self.destination.setToolTip(str(destination))
-        self.output_location.hide()
         self.revision_details.set_detail(f"Reviewed revision\n{self.revision}")
         self.workbook.setText("Close workbook (.xlsx)")
         self.pdf.setText("Vendor spend report (.pdf)")
@@ -251,10 +248,8 @@ class ExportPage(QWidget):
         if self.is_draft:
             self.signoff_guidance.setText("The draft is saved. Finalize when review and acknowledgments are complete.")
         self.folder = Path(result.workbook).parent
-        visible_location = self.requested_destination or self.folder
-        self.destination.setText(str(visible_location))
-        self.destination.setToolTip(str(visible_location))
-        self.output_location.setVisible(self.folder != visible_location)
+        self.destination.setText(str(self.folder))
+        self.destination.setToolTip(str(self.folder))
         self.revision_details.set_detail(f"Reviewed revision\n{self.revision}\n\nOutput folder\n{self.folder}")
         self.workbook.setText(Path(result.workbook).name)
         self.pdf.setText(Path(result.pdf).name)

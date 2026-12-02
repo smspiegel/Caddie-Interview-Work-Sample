@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -31,14 +32,44 @@ from PySide6.QtWidgets import (
 # Cool workpaper palette. Color identifies state; the label identifies meaning.
 CANVAS, SURFACE, INK = "#F4F6FA", "#FCFDFF", "#182230"
 MUTED, BORDER, DIVIDER = "#526176", "#7E8DA3", "#D9E0EB"
-ACCENT, HOVER, PRESSED, FOCUS = "#23467D", "#1D3968", "#172F56", "#2856A0"
+ACCENT, FOCUS = "#23467D", "#2856A0"
 SELECTION, QUIET_HOVER = "#DFEAFC", "#ECF1F8"
 CONTROL_RADIUS, PANEL_RADIUS, PILL_RADIUS = 8, 12, 16
 TYPE_SCALE = {"title": 1.6, "section": 1.25}
 DEMO_FAMILY = "Hedvig Letters Sans"
-SPACE, GAP, INSET = 8, 16, 24
+TIGHT, SPACE, GAP, INSET = 4, 8, 16, 24
 TONE_INK = {"warning": "#735018", "error": "#A12836", "saved": "#246045", "working": "#344A68"}
 TONE_FILL = {"warning": "#FFF2D7", "error": "#FDEBED", "saved": "#E9F5EE", "working": "#E8EFFB"}
+
+# Strong fill, supporting tint, edge, and text on the strong fill.
+ACTION_COLORS = {
+    "blue": ("#23467D", "#DCE8F9", "#526F9A", SURFACE),
+    "green": ("#216047", "#D9EBE0", "#487B63", SURFACE),
+    "yellow": ("#EAC46B", "#F7E7C0", "#95712D", "#382809"),
+    "red": ("#972C3D", "#F3DCE3", "#AB5362", SURFACE),
+}
+
+
+def action_styles():
+    rules = []
+    for role, (fill, tint, edge, text) in ACTION_COLORS.items():
+        base = f'QPushButton[actionRole="{role}"]'
+        for selector, color, foreground, outline in (
+            (base, tint, INK, edge),
+            (f'{base}[primary="true"]', fill, text, edge),
+            (f'{base}[chip="true"]:checked', "#BCD3F3", ACCENT, ACCENT),
+        ):
+            for state, depth in (("", 100), (":hover", 103), (":pressed", 110)):
+                top = QColor(color).darker(depth).name()
+                bottom = QColor(top).darker(102 if state == ":pressed" else 107).name()
+                rules.append(
+                    f'{selector}{state}:enabled {{ color: {foreground}; border-color: {outline}; '
+                    f'background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {top}, stop:1 {bottom}); }}'
+                )
+                focus = "#9DCDFF" if '[primary' in selector and role != "yellow" else FOCUS
+                rules.append(f'{selector}{state}:enabled:focus {{ border-color: {focus}; }}')
+    return "\n".join(rules)
+
 
 STYLE = Template("""
 QWidget { color: $ink; }
@@ -63,25 +94,19 @@ QPushButton, QLineEdit, QPlainTextEdit, QComboBox, QTableWidget, QListWidget {
     border-radius: ${control_radius}px; selection-background-color: $selection; selection-color: $ink;
 }
 QPushButton, QLineEdit, QPlainTextEdit, QComboBox, QListWidget { border-color: $border; }
-QPushButton { padding: 7px 14px; min-height: 20px; border-bottom: 3px solid $border; }
-QPushButton[quiet="true"] { background: transparent; border-color: transparent; padding-left: 6px; padding-right: 6px; }
-QPushButton[quiet="true"]:hover, QPushButton:hover { background: $quiet_hover; }
-QPushButton:pressed { background: $selection; }
-QPushButton[chip="true"] { border-radius: ${pill_radius}px; border: 2px solid $border; padding: 4px 12px; }
-QPushButton[chip="true"]:checked { background: $selection; color: $accent; border-color: $accent; }
-QPushButton[nav="true"] { text-align: left; background: transparent; border-color: transparent; }
+QPushButton { padding: 7px 14px; min-height: 22px; }
+QPushButton[chip="true"] { border-radius: ${pill_radius}px; padding: 4px 12px; }
+$buttons
+QPushButton[nav="true"] { text-align: left; background: transparent; border-color: transparent; color: $ink; }
 QPushButton[nav="true"]:hover { background: $quiet_hover; }
-QPushButton[nav="true"]:checked { background: $selection; border-color: transparent; color: $accent; }
-QPushButton[nav="true"]:disabled { color: $muted; background: transparent; border-color: transparent; }
-QPushButton[primary="true"] {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2b518b, stop:1 $accent);
-    color: $surface; border: 2px solid $accent; border-bottom: 3px solid $pressed;
+QPushButton[nav="true"]:checked { background: $selection; color: $accent; }
+QPushButton:disabled, QPushButton[primary="true"]:disabled, QPushButton[nav="true"]:disabled {
+    background: $quiet_hover; color: $muted; border-color: $divider;
 }
-QPushButton[primary="true"]:hover { background: $hover; }
-QPushButton[primary="true"]:pressed { background: $pressed; }
-QPushButton:disabled, QPushButton[primary="true"]:disabled {
-    background: transparent; color: $muted; border-color: $divider;
-}
+QPushButton[nav="true"]:disabled { background: transparent; border-color: transparent; }
+QPushButton[nav="true"]:focus { border-color: $focus; }
+QProgressBar { background: $quiet_hover; border: 1px solid $border; border-radius: 3px; min-height: 6px; max-height: 6px; }
+QProgressBar::chunk { background: $accent; border-radius: 2px; }
 QLineEdit, QPlainTextEdit, QComboBox { padding: 5px 8px; }
 QLineEdit { placeholder-text-color: $muted; }
 QComboBox::drop-down { width: 24px; border: 0; }
@@ -97,12 +122,12 @@ QTabWidget::tab-bar { alignment: left; }
 QTabBar::tab { background: transparent; padding: 6px 14px; border: 2px solid transparent; border-radius: ${control_radius}px; }
 QTabBar::tab:hover { background: $quiet_hover; }
 QTabBar::tab:selected { background: $selection; color: $accent; }
-QPushButton:focus, QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QListWidget:focus,
+QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QListWidget:focus,
 QTableWidget:focus, QTabBar::tab:focus, QCheckBox:focus { border: 2px solid $focus; }
 QCheckBox { border: 2px solid transparent; }
 """).substitute(
-    canvas=CANVAS, surface=SURFACE, ink=INK, muted=MUTED, border=BORDER, divider=DIVIDER,
-    accent=ACCENT, hover=HOVER, pressed=PRESSED, focus=FOCUS,
+    buttons=action_styles(), canvas=CANVAS, surface=SURFACE, ink=INK, muted=MUTED, border=BORDER, divider=DIVIDER,
+    accent=ACCENT, focus=FOCUS,
     selection=SELECTION, quiet_hover=QUIET_HOVER, control_radius=CONTROL_RADIUS,
     panel_radius=PANEL_RADIUS, pill_radius=PILL_RADIUS,
     **TONE_INK, **{f"{tone}_fill": fill for tone, fill in TONE_FILL.items()},
@@ -286,7 +311,7 @@ class BadgeLabel(QLabel):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         tone = self.property("tone")
-        painter.setPen(QPen(QColor(TONE_INK.get(tone, BORDER)), 0.7))
+        painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(TONE_FILL.get(tone, QUIET_HOVER)))
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), self.height() / 2, self.height() / 2)
         painter.end()
@@ -309,10 +334,10 @@ def set_badge(widget, text, tone=""):
     refresh_style(widget)
 
 
-def button(text, slot=None, *, primary=False, quiet=False, glyph=None):
+def button(text, slot=None, *, primary=False, role="blue", glyph=None):
     widget = QPushButton(text)
     widget.setProperty("primary", primary)
-    widget.setProperty("quiet", quiet)
+    widget.setProperty("actionRole", role)
     widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
     if glyph:
         widget.setIcon(icon(glyph))
@@ -320,6 +345,15 @@ def button(text, slot=None, *, primary=False, quiet=False, glyph=None):
     widget.setAutoDefault(False)
     if slot:
         widget.clicked.connect(slot)
+    return widget
+
+
+def busy_indicator():
+    widget = QProgressBar()
+    widget.setRange(0, 0)
+    widget.setTextVisible(False)
+    widget.setAccessibleName("Working")
+    widget.hide()
     return widget
 
 
@@ -344,7 +378,7 @@ class Disclosure(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(SPACE)
-        self.toggle = button(title, quiet=True, glyph="closed")
+        self.toggle = button(title, glyph="closed")
         self.toggle.setCheckable(True)
         self.toggle.toggled.connect(self.set_expanded)
         layout.addWidget(self.toggle, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -474,8 +508,9 @@ def confirm(parent, title, message, action):
     dialog.setTextFormat(Qt.TextFormat.PlainText)
     dialog.setText(message)
     cancel = dialog.addButton(QMessageBox.StandardButton.Cancel)
-    accept = dialog.addButton(action, QMessageBox.ButtonRole.AcceptRole)
-    accept.setProperty("primary", True)
+    cancel.setProperty("actionRole", "blue")
+    accept = button(action, primary=True, role="yellow")
+    dialog.addButton(accept, QMessageBox.ButtonRole.AcceptRole)
     dialog.setDefaultButton(cancel)
     dialog.setEscapeButton(cancel)
     dialog.exec()

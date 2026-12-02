@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QVBoxLayout, QW
 
 from .jobs import LocalJob
 from .ui_kit import (
-    Details, badge, button, confirm, dialog_layout, feedback_tone, heading, label, rule, set_badge, status,
+    Details, badge, busy_indicator, button, confirm, dialog_layout, feedback_tone, heading, label, rule, set_badge, status,
     status_label,
 )
 
@@ -35,7 +35,7 @@ class WorkspaceSettings(QDialog):
         self.show_backup()
 
         self.backup_button = button("Back up workspace…", self.create_backup, primary=True)
-        self.restore_button = button("Restore as new workspace…", self.restore)
+        self.restore_button = button("Restore as new workspace…", self.restore, role="yellow")
         layout.addWidget(self.backup_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.restore_button, alignment=Qt.AlignmentFlag.AlignLeft)
         self.feedback_box = QWidget()
@@ -43,11 +43,13 @@ class WorkspaceSettings(QDialog):
         feedback_box.setContentsMargins(0, 0, 0, 0)
         feedback = QHBoxLayout()
         self.feedback = status_label()
-        self.retry = button("Retry", self.retry_job, primary=True)
+        self.retry = button("Retry", self.retry_job, primary=True, role="red")
         self.retry.hide()
         feedback.addWidget(self.feedback, 1)
         feedback.addWidget(self.retry)
         feedback_box.addLayout(feedback)
+        self.progress = busy_indicator()
+        feedback_box.addWidget(self.progress)
         self.details = Details()
         feedback_box.addWidget(self.details)
         layout.addWidget(self.feedback_box)
@@ -55,7 +57,7 @@ class WorkspaceSettings(QDialog):
         self.restored_path.hide()
         layout.addWidget(self.restored_path)
         layout.addStretch()
-        self.close_button = button("Close", self.accept, quiet=True)
+        self.close_button = button("Close", self.accept)
         layout.addWidget(self.close_button, alignment=Qt.AlignmentFlag.AlignRight)
         self.resize(min(620, parent.width() - 32) if parent else 620, 510)
 
@@ -112,6 +114,7 @@ class WorkspaceSettings(QDialog):
         self.job = LocalJob(message, operation, on_success, self)
         for control in (self.backup_button, self.restore_button, self.close_button):
             control.setEnabled(False)
+        self.progress.show()
         status(self.feedback, f"{message} in progress…", "working")
         feedback_tone(self.feedback_box, "working")
         self.job.finished.connect(self.finish_job)
@@ -120,6 +123,7 @@ class WorkspaceSettings(QDialog):
     @Slot()
     def finish_job(self):
         job, self.job = self.job, None
+        self.progress.hide()
         for control in (self.backup_button, self.restore_button, self.close_button):
             control.setEnabled(True)
         if job.error is None:

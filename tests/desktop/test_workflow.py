@@ -164,7 +164,7 @@ def test_keyboard_folder_flow_and_scaled_text(qt, tmp_path, monkeypatch, request
     window.primary.setFocus()
     wait_until(window.primary.hasFocus)
     rendered = window.primary.grab().toImage()
-    assert rendered.pixelColor(rendered.width() // 2, 0).name() == "#2856a0"
+    assert rendered.pixelColor(rendered.width() // 2, 0).name() == "#9dcdff"
     assert window.primary.font().pointSize() == 20
     assert window.primary.sizeHint().height() >= window.primary.fontMetrics().height()
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))

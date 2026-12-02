@@ -382,6 +382,9 @@ def test_documents_leads_with_follow_up_and_discloses_inventory(qt):
     window.show()
     try:
         documents = window.documents
+        assert "Bank statement incomplete" in texts(documents)
+        details = next(b for b in documents.follow_up.findChildren(QPushButton) if b.text() == "Details")
+        details.click()
         assert "Missing page 2" in texts(documents)
         assert not documents.grid.isVisible()
         documents.inventory.toggle.click()
@@ -502,3 +505,25 @@ def test_invoice_gap_skip_then_acknowledge_preserves_unverified_claim(qt):
                           if label.accessibleName() == "Printed total evidence status")
     assert printed_status.text() == "Unverified"
     window.close()
+
+
+def test_statement_finding_title_and_unavailable_coverage():
+    from caddie_interview.desktop.review import coverage_text, finding_text
+
+    snapshot, _ = october_close()
+    finding = ExceptionItem("coverage", "2400", "statement_incomplete", "Missing page 2", ())
+    assert finding_text(snapshot, finding) == "Bank statement incomplete"
+    assert coverage_text(None, None)[1] == "Page count unavailable"
+
+
+def test_workflow_buttons_have_semantic_roles(qt):
+    from caddie_interview.desktop import CloseWindow
+
+    coordinator = FixtureCoordinator()
+    coordinator.snapshot = None
+    window = CloseWindow(coordinator, OCTOBER)
+    try:
+        assert window.primary.property("actionRole") == "blue"
+        assert window.retry.property("actionRole") == "red"
+    finally:
+        window.close()

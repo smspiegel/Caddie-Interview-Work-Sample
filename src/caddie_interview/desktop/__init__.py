@@ -21,8 +21,8 @@ from .pages import DocumentsPage, ExportPage
 from .review import FinalizeDialog, RecordDialog, choose_evidence, review_counts, review_tabs
 from .settings import WorkspaceSettings
 from .ui_kit import (
-    GAP, INSET, SPACE, Details, apply_theme, badge, button, confirm, feedback_tone, heading, label, refresh_style, rule,
-    scrolled, set_badge, status, status_label,
+    GAP, INSET, SPACE, TIGHT, Details, apply_theme, badge, busy_indicator, button, confirm, feedback_tone,
+    heading, label, refresh_style, rule, scrolled, set_badge, status, status_label,
 )
 
 
@@ -60,7 +60,7 @@ class CloseWindow(QMainWindow):
         self.brand_rule = rule()
         side.addWidget(self.brand_rule)
         self.nav_group = QBoxLayout(QBoxLayout.Direction.TopToBottom)
-        self.nav_group.setSpacing(4)
+        self.nav_group.setSpacing(TIGHT)
         side.addLayout(self.nav_group)
         self.documents_nav = button("Documents", lambda: self.show_step(0), glyph="folder")
         self.review_nav = button("Review exceptions", lambda: self.show_step(1), glyph="review")
@@ -69,6 +69,7 @@ class CloseWindow(QMainWindow):
         for navigation in self.navigation:
             navigation.setCheckable(True)
             navigation.setProperty("nav", True)
+            navigation.setProperty("actionRole", "navigation")
             self.nav_group.addWidget(navigation)
         side.addStretch()
         self.rail_status = QWidget()
@@ -91,15 +92,14 @@ class CloseWindow(QMainWindow):
         self.breadcrumb = label(muted=True)
         top = QHBoxLayout()
         top.addWidget(self.breadcrumb, 1)
-        self.settings = button("Workspace settings…", self.open_settings, quiet=True)
+        self.settings = button("Workspace settings…", self.open_settings)
         top.addWidget(self.settings)
         main.addLayout(top)
         stage = QWidget(objectName="stageHeader")
-        stage.setProperty("paper", True)
         # Its children reflow after the shell crosses the compact breakpoint.
         stage.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.stage_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, stage)
-        self.stage_layout.setContentsMargins(GAP, SPACE, GAP, SPACE)
+        self.stage_layout.setContentsMargins(0, 0, 0, 0)
         self.stage_layout.setSpacing(SPACE)
         stage_copy = QVBoxLayout()
         stage_copy.setSpacing(SPACE)
@@ -118,16 +118,18 @@ class CloseWindow(QMainWindow):
         self.feedback.setMaximumWidth(580)
         feedback = QVBoxLayout(self.feedback)
         feedback.setContentsMargins(0, 0, 0, 0)
-        feedback.setSpacing(4)
+        feedback.setSpacing(TIGHT)
         feedback_row = QHBoxLayout()
         self.status = status_label()
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.retry = button("Retry", self.retry_failed_action, primary=True)
+        self.retry = button("Retry", self.retry_failed_action, primary=True, role="red")
         self.retry.setObjectName("retryFailedAction")
         self.retry.hide()
         feedback_row.addWidget(self.status, 1)
         feedback_row.addWidget(self.retry)
         feedback.addLayout(feedback_row)
+        self.progress = busy_indicator()
+        feedback.addWidget(self.progress)
         self.feedback_details = Details()
         feedback.addWidget(self.feedback_details)
         self.feedback.hide()
@@ -136,9 +138,10 @@ class CloseWindow(QMainWindow):
         self.action_bar = QWidget()
         actions = QHBoxLayout(self.action_bar)
         actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(SPACE)
         actions.addStretch()
         self.choose_again = button("Choose another folder…", self.choose_folder)
-        self.finalize_action = button("Finalize close…", self.finalize)
+        self.finalize_action = button("Finalize close…", self.finalize, role="green")
         self.primary = button("", self.advance, primary=True)
         for action in (self.choose_again, self.finalize_action, self.primary):
             actions.addWidget(action)
@@ -229,7 +232,9 @@ class CloseWindow(QMainWindow):
         self.primary.setText(action)
         self.primary.setVisible(not self.failed_job or index != 0)
         primary = not self.failed_job and (index != 1 or not self.pages.currentWidget().currentWidget().has_primary_action())
-        if primary != self.primary.property("primary"):
+        role = "green" if (snapshot or self.folder) and not self.failed_job else "blue"
+        if primary != self.primary.property("primary") or role != self.primary.property("actionRole"):
+            self.primary.setProperty("actionRole", role)
             self.primary.setProperty("primary", primary)
             refresh_style(self.primary)
         available = self.job is None
@@ -334,7 +339,7 @@ class CloseWindow(QMainWindow):
         dialog = RecordDialog(self.coordinator, snapshot, record.key, record.title, record.refs,
                               self, detail=record.detail, attachment=record.attachment,
                               attachment_target=record.attachment_target,
-                              reviewable=reviewable, facts=record.facts, issues=record.issues)
+                              reviewable=reviewable, facts=record.facts, issues=record.issues, details=record.details)
         if dialog.exec() and dialog.operation:
             operation, *args = dialog.operation
             text = "Evidence applied. Checks rerun." if operation == "attach_evidence" else (
@@ -424,6 +429,7 @@ class CloseWindow(QMainWindow):
         job.deleteLater()
 
     def show_feedback(self, text, tone="", *, retry=None, detail=""):
+        self.progress.setVisible(tone == "working")
         self.failed_job = retry
         self.feedback.setVisible(bool(text))
         self.retry.setVisible(retry is not None)

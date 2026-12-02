@@ -5,10 +5,13 @@ from pathlib import Path
 from sqlite3 import OperationalError
 
 from PySide6.QtCore import Qt, Slot
-from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout
+from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 
 from .jobs import LocalJob
-from .ui_kit import Details, button, confirm, dialog_layout, heading, label, rule, status, status_label
+from .ui_kit import (
+    Details, badge, button, confirm, dialog_layout, feedback_tone, heading, label, rule, set_badge, status,
+    status_label,
+)
 
 
 class WorkspaceSettings(QDialog):
@@ -25,23 +28,29 @@ class WorkspaceSettings(QDialog):
         layout.addWidget(heading("Backup and restore"))
         self.backup_detail = label(strong=True)
         self.backup_time = label(muted=True)
+        self.backup_state = badge()
         layout.addWidget(self.backup_detail)
         layout.addWidget(self.backup_time)
+        layout.addWidget(self.backup_state, alignment=Qt.AlignmentFlag.AlignLeft)
         self.show_backup()
 
         self.backup_button = button("Back up workspace…", self.create_backup, primary=True)
         self.restore_button = button("Restore as new workspace…", self.restore)
         layout.addWidget(self.backup_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.restore_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.feedback_box = QWidget()
+        feedback_box = QVBoxLayout(self.feedback_box)
+        feedback_box.setContentsMargins(0, 0, 0, 0)
         feedback = QHBoxLayout()
         self.feedback = status_label()
         self.retry = button("Retry", self.retry_job, primary=True)
         self.retry.hide()
         feedback.addWidget(self.feedback, 1)
         feedback.addWidget(self.retry)
-        layout.addLayout(feedback)
+        feedback_box.addLayout(feedback)
         self.details = Details()
-        layout.addWidget(self.details)
+        feedback_box.addWidget(self.details)
+        layout.addWidget(self.feedback_box)
         self.restored_path = label(muted=True)
         self.restored_path.hide()
         layout.addWidget(self.restored_path)
@@ -55,9 +64,11 @@ class WorkspaceSettings(QDialog):
             path, timestamp = self.backup
             self.backup_detail.setText(str(path))
             self.backup_time.setText(f"Last verified backup: {timestamp:%Y-%m-%d %H:%M %Z}")
+            set_badge(self.backup_state, "Verified", "saved")
         else:
             self.backup_detail.setText("No backup verified in this session.")
             self.backup_time.clear()
+            set_badge(self.backup_state, "")
 
     def create_backup(self):
         name, _ = QFileDialog.getSaveFileName(self, "Save verified backup",
@@ -102,6 +113,7 @@ class WorkspaceSettings(QDialog):
         for control in (self.backup_button, self.restore_button, self.close_button):
             control.setEnabled(False)
         status(self.feedback, f"{message} in progress…", "working")
+        feedback_tone(self.feedback_box, "working")
         self.job.finished.connect(self.finish_job)
         self.job.start()
 
@@ -115,6 +127,7 @@ class WorkspaceSettings(QDialog):
             self.close_button.setFocus()
         else:
             status(self.feedback, f"{job.message} failed. Check the selected files or destination.", "error")
+            feedback_tone(self.feedback_box, "error")
             self.details.set_detail(str(job.error))
             if isinstance(job.error, (OSError, OperationalError)):
                 self.failed_job = (job.message, job.operation, job.on_success)

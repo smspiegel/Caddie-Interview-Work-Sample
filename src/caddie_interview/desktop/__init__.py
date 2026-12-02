@@ -20,7 +20,10 @@ from .jobs import LocalJob
 from .pages import DocumentsPage, ExportPage
 from .review import FinalizeDialog, RecordDialog, choose_evidence, review_counts, review_tabs
 from .settings import WorkspaceSettings
-from .ui_kit import GAP, INSET, SPACE, Details, apply_theme, button, confirm, heading, label, rule, scrolled, status, status_label
+from .ui_kit import (
+    GAP, INSET, SPACE, Details, apply_theme, badge, button, confirm, feedback_tone, heading, label, refresh_style, rule,
+    scrolled, set_badge, status, status_label,
+)
 
 
 class CloseWindow(QMainWindow):
@@ -74,9 +77,9 @@ class CloseWindow(QMainWindow):
         rail_status.setSpacing(SPACE)
         rail_status.addWidget(rule())
         self.sidebar_status = label(strong=True)
-        self.sidebar_gaps = label(muted=True)
+        self.sidebar_gaps = badge()
         rail_status.addWidget(self.sidebar_status)
-        rail_status.addWidget(self.sidebar_gaps)
+        rail_status.addWidget(self.sidebar_gaps, alignment=Qt.AlignmentFlag.AlignLeft)
         side.addWidget(self.rail_status)
         shell.addWidget(sidebar)
 
@@ -91,16 +94,26 @@ class CloseWindow(QMainWindow):
         self.settings = button("Workspace settings…", self.open_settings, quiet=True)
         top.addWidget(self.settings)
         main.addLayout(top)
+        stage = QWidget(objectName="stageHeader")
+        stage.setProperty("paper", True)
+        # Its children reflow after the shell crosses the compact breakpoint.
+        stage.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.stage_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, stage)
+        self.stage_layout.setContentsMargins(GAP, SPACE, GAP, SPACE)
+        self.stage_layout.setSpacing(SPACE)
+        stage_copy = QVBoxLayout()
+        stage_copy.setSpacing(SPACE)
         self.heading = heading(role="title")
-        main.addWidget(self.heading)
-        main.addWidget(rule())
+        stage_copy.addWidget(self.heading)
         self.pages = QStackedWidget()
         self.pages.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.documents = DocumentsPage(lambda code: self.open_review_section(1, code))
+        stage_copy.addWidget(self.documents.summary)
+        self.stage_layout.addLayout(stage_copy, 1)
+        main.addWidget(stage)
         self.pages.addWidget(scrolled(self.documents))
         self.pages.addWidget(QWidget())
         self.pages.addWidget(QWidget())
-        main.addWidget(self.pages, 1)
         self.feedback = QWidget()
         self.feedback.setMaximumWidth(580)
         feedback = QVBoxLayout(self.feedback)
@@ -118,9 +131,8 @@ class CloseWindow(QMainWindow):
         self.feedback_details = Details()
         feedback.addWidget(self.feedback_details)
         self.feedback.hide()
-        main.addWidget(rule())
-        self.footer = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-        self.footer.addStretch()
+        main.addWidget(self.feedback)
+        main.addWidget(self.pages, 1)
         self.action_bar = QWidget()
         actions = QHBoxLayout(self.action_bar)
         actions.setContentsMargins(0, 0, 0, 0)
@@ -130,7 +142,7 @@ class CloseWindow(QMainWindow):
         self.primary = button("", self.advance, primary=True)
         for action in (self.choose_again, self.finalize_action, self.primary):
             actions.addWidget(action)
-        main.addLayout(self.footer)
+        self.stage_layout.addWidget(self.action_bar, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
         shell.addWidget(canvas, 1)
 
         self.compact = None
@@ -148,6 +160,7 @@ class CloseWindow(QMainWindow):
         super().resizeEvent(event)
         if hasattr(self, "compact"):
             self.reflow()
+            self.reflow_stage()
 
     def reflow(self):
         compact = self.width() < max(975, self.fontMetrics().horizontalAdvance("M") * 72)
@@ -169,10 +182,15 @@ class CloseWindow(QMainWindow):
         self.settings.setText("Workspace…" if compact else "Workspace settings…")
         margin = GAP if compact else INSET
         self.main.setContentsMargins(margin, SPACE if compact else GAP, margin, GAP)
-        self.documents.set_compact(compact)
-        self.footer.setDirection(QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight)
+        self.reflow_stage()
         if hasattr(self, "export_page"):
             self.export_page.set_compact(compact)
+
+    def reflow_stage(self):
+        em = self.fontMetrics().horizontalAdvance("M")
+        stack = self.compact and (self.pages.currentIndex() == 0 or self.width() < max(655, em * 38))
+        self.stage_layout.setDirection(QBoxLayout.Direction.TopToBottom if stack
+                                       else QBoxLayout.Direction.LeftToRight)
 
     def show_step(self, index):
         if index != self.pages.currentIndex() and not self.job:
@@ -200,6 +218,8 @@ class CloseWindow(QMainWindow):
         else:
             action = "Choose folder…"
         self.documents.set_state(self.folder, snapshot, self.checked_packet_here)
+        self.documents.summary.setVisible(index == 0)
+        self.reflow_stage()
         if index == 1:
             action = "Continue to export"
         elif index == 2:
@@ -211,8 +231,7 @@ class CloseWindow(QMainWindow):
         primary = not self.failed_job and (index != 1 or not self.pages.currentWidget().currentWidget().has_primary_action())
         if primary != self.primary.property("primary"):
             self.primary.setProperty("primary", primary)
-            self.primary.style().unpolish(self.primary)
-            self.primary.style().polish(self.primary)
+            refresh_style(self.primary)
         available = self.job is None
         self.documents_nav.setEnabled(available)
         self.review_nav.setEnabled(available and snapshot is not None)
@@ -224,21 +243,15 @@ class CloseWindow(QMainWindow):
         self.choose_again.setEnabled(available)
         self.finalize_action.setVisible(index == 2 and snapshot.state == DRAFT)
         self.finalize_action.setEnabled(available)
-        layout = self.documents.toolbar if index == 0 else self.footer
-        if layout.indexOf(self.action_bar) == -1:
-            layout.addWidget(self.action_bar)
-        self.action_bar.show()
-        feedback_layout = self.documents.feedback if index == 0 else self.footer
-        if feedback_layout.indexOf(self.feedback) == -1:
-            feedback_layout.insertWidget(0, self.feedback, 1)
         self.feedback.setVisible(bool(self.status.text()))
         if snapshot:
             outstanding, _ = review_counts(snapshot)
             self.sidebar_status.setText(snapshot.state)
-            self.sidebar_gaps.setText(f"{outstanding} outstanding" if outstanding else "No outstanding exceptions")
+            set_badge(self.sidebar_gaps, f"{outstanding} outstanding" if outstanding else "No outstanding issues",
+                      "warning" if outstanding else "")
         else:
             self.sidebar_status.setText("No saved close")
-            self.sidebar_gaps.clear()
+            set_badge(self.sidebar_gaps, "")
 
     def advance(self):
         match self.pages.currentIndex():
@@ -410,6 +423,7 @@ class CloseWindow(QMainWindow):
         self.feedback.setVisible(bool(text))
         self.retry.setVisible(retry is not None)
         self.feedback_details.set_detail(detail)
+        feedback_tone(self.feedback, tone)
         status(self.status, text, tone)
         self.update_controls()
 

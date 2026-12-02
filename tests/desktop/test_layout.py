@@ -133,6 +133,10 @@ def test_second_month_selected_record_and_clean_section(qt):
     assert "oct-harbor.pdf" in page.findChild(QComboBox).currentText()
     assert "Unavailable" in current and "$170.50" in current and "Unverified" in current
     assert window.primary.property("primary") is False
+    page.flagged.click()
+    assert page.flagged.isChecked() and grid.isRowHidden(1)
+    page.flagged.click()
+    assert not page.flagged.isChecked() and not grid.isRowHidden(1)
     grid.setCurrentCell(1, 0)
     qt.processEvents()
     assert "Juniper Supply" in texts(page)
@@ -170,6 +174,7 @@ def test_second_month_export_counts_acknowledged_gaps_and_uses_one_destination(q
     window.primary.click()
     review = window.pages.currentWidget()
     summary = texts(review)
+    assert "Ready to save" in summary
     assert "1 outstanding" in summary and "1 acknowledged" in summary
     assert "draft" in summary and "disclose" in summary
     assert "october-reviewed-17" not in summary
@@ -187,6 +192,7 @@ def test_second_month_export_counts_acknowledged_gaps_and_uses_one_destination(q
     window.primary.click()
     wait_until(lambda: window.job is None)
     output = texts(review)
+    assert "Files saved" in output and "Ready to save" not in output
     assert len(destinations) == 1
     assert str(tmp_path) in output and "close.xlsx" in output and "close.pdf" in output
     assert coordinator.calls[-1] == ("export", OCTOBER, "october-reviewed-17", tmp_path)
@@ -219,7 +225,7 @@ def test_checks_failure_keeps_folder_and_can_retry(qt, tmp_path, monkeypatch):
     window.feedback_details.toggle.click()
     assert "temporarily unavailable" in texts(window.feedback_details)
     window.feedback_details.toggle.click()
-    assert str(tmp_path) in texts(window.pages.currentWidget())
+    assert str(tmp_path) in texts(window.documents.summary)
     assert window.primary.text() == "Run checks" and window.primary.isEnabled()
     coordinator.snapshot, _ = october_close()
     retry = window.findChild(QPushButton, "retryFailedAction")
@@ -389,3 +395,64 @@ def test_documents_leads_with_follow_up_and_discloses_inventory(qt):
         assert tabs.currentWidget().selection_key() == "2400"
     finally:
         window.close()
+
+
+def test_large_text_compact_invoice_switch_keeps_the_record_action_visible(qt, request):
+    from PySide6.QtGui import QFont
+
+    from caddie_interview.desktop import CloseWindow
+
+    original = qt.font()
+    request.addfinalizer(lambda: qt.setFont(original))
+    font = QFont(original)
+    font.setPointSize(17)
+    qt.setFont(font)
+    coordinator = FixtureCoordinator()
+    coordinator.snapshot, _ = october_close()
+    window = CloseWindow(coordinator, OCTOBER)
+    window.resize(760, 760)
+    window.show()
+    try:
+        window.primary.click()
+        wait_until(lambda: window.job is None)
+        tabs = window.pages.currentWidget()
+        tabs.setCurrentIndex(2)
+        page = tabs.currentWidget()
+        page.grid.setCurrentCell(0, 0)
+        page.opener.click()
+        qt.processEvents()
+        inspector = page.inspector
+        assert inspector.amounts_chip.isVisible() and inspector.amounts_chip.isChecked()
+        assert inspector.facts_pane.isVisible() and not inspector.evidence_pane.isVisible()
+        assert inspector.record_action.isVisible()
+        inspector.document_chip.click()
+        assert inspector.evidence_pane.isVisible() and not inspector.facts_pane.isVisible()
+        assert inspector.record_action.isVisible()
+        assert "Harbor Sterilization" in texts(inspector)
+    finally:
+        window.close()
+
+
+def test_workpaper_palette_meets_text_contrast():
+    from caddie_interview.desktop.ui_kit import (
+        ACCENT, BORDER, CANVAS, FOCUS, INK, MUTED, QUIET_HOVER, SELECTION, SURFACE, TONE_FILL, TONE_INK,
+    )
+
+    def luminance(color):
+        channels = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+        return sum(c * weight for c, weight in zip(linear, (0.2126, 0.7152, 0.0722), strict=True))
+
+    def contrast(foreground, background):
+        low, high = sorted((luminance(foreground), luminance(background)))
+        return (high + 0.05) / (low + 0.05)
+
+    pairs = [
+        (INK, CANVAS), (INK, SURFACE), (MUTED, CANVAS), (MUTED, SURFACE), (MUTED, QUIET_HOVER),
+        (ACCENT, SELECTION), (SURFACE, ACCENT),
+    ]
+    pairs.extend((ink, TONE_FILL[tone]) for tone, ink in TONE_INK.items())
+    pairs.extend((ink, CANVAS) for ink in TONE_INK.values())
+    assert all(contrast(*colors) >= 4.5 for colors in pairs)
+    assert contrast(FOCUS, SURFACE) >= 3 and contrast(FOCUS, SELECTION) >= 3
+    assert contrast(BORDER, SURFACE) >= 3 and contrast(BORDER, CANVAS) >= 3

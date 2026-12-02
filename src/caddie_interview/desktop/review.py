@@ -7,12 +7,13 @@ from sqlite3 import Error as SQLiteError
 from typing import Callable
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtGui import QPixmap
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
     QCheckBox,
     QBoxLayout,
+    QButtonGroup,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -33,8 +34,8 @@ from PySide6.QtWidgets import (
 
 from ..contracts import DRAFT, Claim, Decision, SourceRef
 from .ui_kit import (
-    GAP, INSET, SPACE, TONE_INK, Details, Disclosure, button, confirm, dialog_layout, heading, icon,
-    label, rule, scrolled, status, status_label, table,
+    GAP, INSET, SPACE, Details, Disclosure, SourcePicker, badge, button, chip, confirm, dialog_layout, heading,
+    label, rule, scrolled, set_cell_badge, status, status_label, table,
 )
 
 
@@ -254,7 +255,7 @@ class RecordList(QWidget):
         self.split.setSpacing(16)
         self.list_view = QWidget()
         if name == "Contracts":
-            self.list_view.setMinimumWidth(345)
+            self.list_view.setMinimumWidth(382)
         listing = QVBoxLayout(self.list_view)
         listing.setContentsMargins(0, 0, 0, 0)
         listing.setSpacing(SPACE)
@@ -271,9 +272,9 @@ class RecordList(QWidget):
                                for row, record in zip(rows, records, strict=True))
         for index, row in enumerate(rows):
             if self.attention[index]:
-                item = self.grid.item(index, len(row) - 1)
-                item.setIcon(icon("warning", TONE_INK["warning"]))
-                item.setForeground(QColor(TONE_INK["warning"]))
+                set_cell_badge(self.grid.item(index, len(row) - 1), "warning")
+            elif row[-1] == "Acknowledged":
+                set_cell_badge(self.grid.item(index, len(row) - 1), "")
         self.opener = button("Open selected record", self.open_current)
         self.opener.setObjectName("openRecord")
         self.opener.setEnabled(False)
@@ -289,7 +290,7 @@ class RecordList(QWidget):
                                            "Exceptions": "Evidence exceptions",
                                            "Contracts": "Rate register"}.get(name, name)))
             heading_row.addStretch()
-            self.flagged = QCheckBox("Needs attention")
+            self.flagged = chip("Needs review")
             heading_row.addWidget(self.flagged)
             listing.addLayout(heading_row)
             self.filter_note = label(muted=True)
@@ -441,32 +442,36 @@ def evidence_bytes(workspace, ref):
 
 def amounts_panel(values, *, titled=True):
     facts_pane = QWidget(objectName="inspectorBody")
-    facts_pane.setMaximumWidth(max(360, facts_pane.fontMetrics().horizontalAdvance("M") * 23))
+    facts_pane.setMaximumWidth(max(360, facts_pane.fontMetrics().horizontalAdvance("M") * 21))
     facts = QVBoxLayout(facts_pane)
     facts.setContentsMargins(0, 0, 0, 0)
     facts.setSpacing(5)
     if titled:
         facts.addWidget(heading("Amounts and verification"))
+    rows = QGridLayout()
+    rows.setHorizontalSpacing(SPACE)
+    rows.setVerticalSpacing(SPACE)
+    rows.setColumnStretch(0, 1)
+    index = 0
     for name, claim in values:
         value, verification = claim_cells(claim)
-        row = QGridLayout()
-        row.setVerticalSpacing(1)
         caption = label(name)
         amount = label(value)
+        amount.setWordWrap(False)
         amount.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        row.addWidget(caption, 0, 0)
-        row.addWidget(amount, 0, 1)
+        rows.addWidget(caption, index, 0)
+        rows.addWidget(amount, index, 1)
         if verification != value:
-            state = label(muted=verification == "Verified")
+            state = badge(verification, "" if verification == "Verified" else "warning")
             state.setAccessibleName(f"{name} evidence status")
-            state.setAlignment(Qt.AlignmentFlag.AlignRight)
-            status(state, verification, "" if verification == "Verified" else "warning")
-            row.addWidget(state, 1, 0, 1, 2)
+            rows.addWidget(state, index, 2, alignment=Qt.AlignmentFlag.AlignLeft)
+        index += 1
         if claim is not None and claim.reason:
             caption.setToolTip(claim.reason)
             if claim.value is None:
-                row.addWidget(label(claim.reason, muted=True), 2, 0, 1, 2)
-        facts.addLayout(row)
+                rows.addWidget(label(claim.reason, muted=True), index, 0, 1, 3)
+                index += 1
+    facts.addLayout(rows)
     facts.addStretch()
     return facts_pane
 
@@ -480,37 +485,64 @@ class RecordInspector(QWidget):
         if back:
             self.back = button("Back to records", back, glyph="back", quiet=True)
             layout.addWidget(self.back, alignment=Qt.AlignmentFlag.AlignLeft)
-        body = QWidget(objectName="inspectorBody")
-        root = QVBoxLayout(body)
-        root.setContentsMargins(GAP, GAP, GAP, GAP)
-        root.setSpacing(SPACE)
-        layout.addWidget(scrolled(body), 1)
-        root.addWidget(heading(record.title))
+        self.compact_record = back is not None
+        self.has_facts = bool(record.facts)
+        self.has_document = bool(record.refs)
+        self.source_available = False
+        header = QWidget(objectName="inspectorBody")
+        header_layout = QVBoxLayout(header)
+        header_layout.setContentsMargins(GAP, SPACE, GAP, SPACE)
+        header_layout.setSpacing(SPACE)
+        header_layout.addWidget(heading(record.title))
+        layout.addWidget(header)
         notice = status_label()
+        notice.setWordWrap(bool(record.issues))
         status(notice, record.issues[0] if record.issues else "No exceptions for this record",
                "warning" if record.issues else "")
         context = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.context = context
         context.addWidget(notice)
+        self.record_action = None
         if record.attachment and attach:
-            context.addWidget(button(record.attachment, lambda: attach(record), primary=True))
+            self.record_action = button(record.attachment, lambda: attach(record), primary=True)
         elif record.review_action:
-            context.addWidget(button(record.review_action, review, primary=True))
+            self.record_action = button(record.review_action, review, primary=True)
+        if self.record_action:
+            context.addWidget(self.record_action)
         context.addStretch()
-        root.addLayout(context)
+        header_layout.addLayout(context)
         if record.detail:
-            root.addWidget(label(record.detail, muted=True))
-        root.addWidget(rule())
+            header_layout.addWidget(label(record.detail, muted=True))
 
+        self.segment = QWidget()
+        switch = QHBoxLayout(self.segment)
+        switch.setContentsMargins(0, 0, 0, 0)
+        self.amounts_chip, self.document_chip = chip("Amounts"), chip("Document")
+        group = QButtonGroup(self.segment)
+        for choice in (self.amounts_chip, self.document_chip):
+            group.addButton(choice)
+            switch.addWidget(choice)
+            choice.clicked.connect(self.update_comparison)
+        self.amounts_chip.setChecked(True)
+        switch.addStretch()
+        header_layout.addWidget(self.segment)
+        self.segment.hide()
+
+        body = QWidget(objectName="inspectorBody")
+        root = QVBoxLayout(body)
+        root.setContentsMargins(GAP, GAP, GAP, GAP)
+        layout.addWidget(scrolled(body), 1)
         content = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         content.setSpacing(GAP)
         self.comparison = content
+        self.evidence_pane = QWidget()
+        evidence = QVBoxLayout(self.evidence_pane)
+        evidence.setContentsMargins(0, 0, 0, 0)
         if record.refs:
-            evidence = QVBoxLayout()
             evidence.addWidget(heading("Supporting evidence"))
             self.paths, self.refs = evidence_order(snapshot, record.refs)
             if len(self.refs) > 1:
-                sources = QComboBox()
+                sources = SourcePicker()
                 sources.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
                 sources.setMinimumContentsLength(10)
                 sources.setAccessibleName("Choose supporting evidence")
@@ -531,12 +563,15 @@ class RecordInspector(QWidget):
             evidence.addWidget(self.evidence_status)
             evidence.addWidget(self.evidence_details)
             self.show_source(0)
-            content.addLayout(evidence, 6)
         else:
-            content.addWidget(label("No source references for this record.", muted=True), 5)
+            evidence.addWidget(label("No source references for this record.", muted=True))
+            evidence.addStretch()
 
-        facts_pane = amounts_panel(record.facts)
-        content.addWidget(facts_pane, 4)
+        self.facts_pane = amounts_panel(record.facts)
+        self.wide_facts_width = self.facts_pane.maximumWidth()
+        content.addWidget(self.evidence_pane, 7)
+        content.addWidget(self.facts_pane, 4)
+        self.facts_pane.setVisible(self.has_facts)
         root.addLayout(content, 1)
         actions = QHBoxLayout()
         if record.refs:
@@ -549,12 +584,27 @@ class RecordInspector(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         em = self.fontMetrics().horizontalAdvance("M")
-        stack = self.width() < max(570, em * 41)
-        self.comparison.setDirection(QBoxLayout.Direction.TopToBottom if stack else QBoxLayout.Direction.LeftToRight)
         self.context.setDirection(QBoxLayout.Direction.TopToBottom if self.width() < em * 36
                                   else QBoxLayout.Direction.LeftToRight)
+        self.update_comparison()
+
+    def update_comparison(self, *_):
+        em = self.fontMetrics().horizontalAdvance("M")
+        switch = self.has_facts and self.has_document and (self.compact_record or self.width() < max(585, em * 43))
+        self.segment.setVisible(switch)
+        show_document = not switch or self.document_chip.isChecked()
+        self.evidence_pane.setVisible(show_document)
+        self.facts_pane.setVisible(self.has_facts and (not switch or self.amounts_chip.isChecked()))
+        self.comparison.setAlignment(self.facts_pane, Qt.AlignmentFlag.AlignLeft if switch else Qt.AlignmentFlag(0))
+        # A single comparison can use a wider reading measure at large text sizes.
+        self.facts_pane.setMinimumWidth(0)
+        measure = min(500, max(0, self.width() - 3 * GAP)) if switch else self.wide_facts_width
+        self.facts_pane.setMaximumWidth(measure)
+        if switch:
+            self.facts_pane.setMinimumWidth(measure)
         if hasattr(self, "thumbnail"):
-            self.thumbnail.setMinimumHeight(240 if stack else 176)
+            self.thumbnail.setMinimumHeight(min(500, max(240, self.width() * 2 // 3)) if switch else 176)
+            self.source_button.setVisible(self.source_available and show_document)
 
     def show_source(self, index):
         ref = self.refs[index]
@@ -565,6 +615,7 @@ class RecordInspector(QWidget):
         self.source_name.setToolTip(path)
         self.thumbnail.hide()
         self.source_button.hide()
+        self.source_available = False
         self.evidence_status.clear()
         self.evidence_details.set_detail("")
         try:
@@ -584,6 +635,7 @@ class RecordInspector(QWidget):
                 raise ValueError("Open record details to save a copy of this source.")
             self.thumbnail.show_image(pixmap)
             self.thumbnail.show()
+            self.source_available = True
             self.source_button.show()
         except (OSError, ValueError, SQLiteError) as error:
             status(self.evidence_status, "Preview unavailable. Open record details to view the source references.")
@@ -647,7 +699,7 @@ class FinalizeDialog(QDialog):
         self.checks = []
         if snapshot.exceptions:
             layout.addWidget(label("Acknowledge any remaining gaps. The finalized close will disclose every exception."))
-            disclosures = QWidget()
+            disclosures = QWidget(objectName="inspectorBody")
             items = QVBoxLayout(disclosures)
             acknowledged = acknowledged_ids(snapshot)
             for issue in snapshot.exceptions:
@@ -680,7 +732,8 @@ class FinalizeDialog(QDialog):
         layout.addWidget(controls)
         self.reviewer.textChanged.connect(self.update_action)
         self.update_action()
-        self.resize(680, 440 if self.checks else 150)
+        self.resize(680, 500 if self.checks else 200)
+        self.reviewer.setFocus()
 
     def update_action(self):
         self.action.setEnabled(bool(self.reviewer.text().strip())

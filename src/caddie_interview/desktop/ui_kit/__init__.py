@@ -2,81 +2,110 @@
 
 from functools import cache
 from pathlib import Path
+from string import Template
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QColor, QFont, QFontDatabase, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import (
+    QAccessible, QAccessibleAnnouncementEvent, QColor, QFont, QFontDatabase, QIcon, QPainter, QPalette,
+    QPen, QPixmap,
+)
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFrame,
     QHeaderView,
     QLabel,
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-STYLE = """
-QWidget { color: #242722; }
-QMainWindow, QDialog, QWidget#canvas { background: #f8f6ee; }
-QWidget#sidebar { background: #ebe9df; border-right: 1px solid #d1cfc3; }
-QWidget#sidebar[compact="true"] { border-right: none; border-bottom: 1px solid #d1cfc3; }
-QWidget[paper="true"] { background: #fffdf8; }
-QFrame#rule { background: #cdcbbf; border: none; }
-QScrollArea { border: none; background: transparent; }
-QWidget#inspectorBody { background: #fffdf8; }
-QWidget#exportDetails { background: #f8f6ee; }
-QLabel#sourcePreview { border: 1px solid #d6d3c7; }
-QLabel[muted="true"] { color: #57564e; }
-QLabel[tone="error"] { color: #862c24; }
-QLabel[tone="saved"] { color: #2f583e; }
-QLabel[tone="warning"] { color: #704914; }
-QLabel[tone="working"] { color: #464e46; }
-QPushButton, QLineEdit, QPlainTextEdit, QTableWidget, QListWidget {
-    background: #fffdf8; border: 2px solid transparent;
-    border-radius: 3px; selection-background-color: #dce2d7; selection-color: #242722;
-}
-QPushButton, QLineEdit, QPlainTextEdit, QListWidget { border-color: #cbc8bc; }
-QPushButton { padding: 7px 14px; }
-QPushButton[quiet="true"] { background: transparent; border-color: transparent; padding-left: 6px; padding-right: 6px; }
-QPushButton[quiet="true"]:hover { background: #efede4; }
-QPushButton:hover { background: #efede4; }
-QPushButton:pressed { background: #dfdfd2; }
-QPushButton:checked { background: #dfdfd2; border-color: #a8a69a; }
-QPushButton[nav="true"] { text-align: left; background: transparent; border-color: transparent; }
-QPushButton[nav="true"]:hover { background: #e6e3d8; }
-QPushButton[nav="true"]:checked { background: #dce2d7; border-color: transparent; color: #242722; }
-QPushButton[nav="true"]:disabled { color: #605e55; background: transparent; border-color: transparent; }
-QPushButton[primary="true"] { background: #252522; color: #fffdf8; border-color: #252522; }
-QPushButton[primary="true"]:hover { background: #393934; }
-QPushButton[primary="true"]:pressed { background: #505049; }
-QPushButton:disabled, QPushButton[primary="true"]:disabled {
-    background: transparent; color: #605e55; border-color: #d2cfc3;
-}
-QLineEdit, QPlainTextEdit { padding: 5px; }
-QHeaderView::section {
-    background: #f8f6ee; color: #242722; font-weight: 600; border: 0;
-    border-bottom: 1px solid #cdcbbf; padding: 7px 8px;
-}
-QTableWidget::item { padding: 4px 8px; border-bottom: 1px solid #e1ded3; }
-QTabWidget::pane { border: 0; border-top: 1px solid #cdcbbf; }
-QTabWidget::tab-bar { alignment: left; }
-QTabBar::tab { background: #f8f6ee; padding: 8px 14px; border: 2px solid transparent; }
-QTabBar::tab:hover { background: #ebe9df; }
-QTabBar::tab:selected { border-bottom-color: #242722; }
-QPushButton:focus, QLineEdit:focus, QPlainTextEdit:focus, QListWidget:focus,
-QTableWidget:focus, QTabBar::tab:focus, QCheckBox:focus { border: 2px solid #285e82; }
-QCheckBox { border: 2px solid transparent; }
-"""
-
-
+# Cool workpaper palette. Color identifies state; the label identifies meaning.
+CANVAS, SURFACE, INK = "#F4F6FA", "#FCFDFF", "#182230"
+MUTED, BORDER, DIVIDER = "#526176", "#7E8DA3", "#D9E0EB"
+ACCENT, HOVER, PRESSED, FOCUS = "#23467D", "#1D3968", "#172F56", "#2856A0"
+SELECTION, QUIET_HOVER = "#DFEAFC", "#ECF1F8"
+CONTROL_RADIUS, PANEL_RADIUS, PILL_RADIUS = 8, 12, 16
 TYPE_SCALE = {"title": 1.6, "section": 1.25}
 DEMO_FAMILY = "Hedvig Letters Sans"
 SPACE, GAP, INSET = 8, 16, 24
-TONE_INK = {"warning": "#704914", "error": "#862c24", "saved": "#2f583e", "working": "#464e46"}
+TONE_INK = {"warning": "#735018", "error": "#A12836", "saved": "#246045", "working": "#344A68"}
+TONE_FILL = {"warning": "#FFF2D7", "error": "#FDEBED", "saved": "#E9F5EE", "working": "#E8EFFB"}
+
+STYLE = Template("""
+QWidget { color: $ink; }
+QMainWindow, QDialog, QWidget#canvas, QWidget#exportDetails { background: $canvas; }
+QWidget#sidebar { background: $surface; border-right: 1px solid $divider; }
+QWidget#sidebar[compact="true"] { border-right: none; border-bottom: 1px solid $divider; }
+QWidget[paper="true"], QWidget#inspectorBody { background: $surface; border-radius: ${panel_radius}px; }
+QWidget[feedbackTone="error"] { background: $error_fill; border-radius: ${control_radius}px; }
+QFrame#rule { background: $divider; border: none; }
+QScrollArea { border: none; background: transparent; }
+QLabel#sourcePreview { background: $canvas; border: 1px solid $divider; border-radius: ${control_radius}px; }
+QLabel[muted="true"] { color: $muted; }
+QLabel[tone="error"] { color: $error; }
+QLabel[tone="saved"] { color: $saved; }
+QLabel[tone="warning"] { color: $warning; }
+QLabel[tone="working"] { color: $working; }
+QLabel[badge="true"] { color: $muted; }
+QLabel[badge="true"][tone="warning"] { color: $warning; }
+QLabel[badge="true"][tone="saved"] { color: $saved; }
+QLabel[badge="true"][tone="error"] { color: $error; }
+QLabel[badge="true"][tone="working"] { color: $working; }
+QPushButton, QLineEdit, QPlainTextEdit, QComboBox, QTableWidget, QListWidget {
+    background: $surface; border: 2px solid transparent;
+    border-radius: ${control_radius}px; selection-background-color: $selection; selection-color: $ink;
+}
+QPushButton, QLineEdit, QPlainTextEdit, QComboBox, QListWidget { border-color: $border; }
+QPushButton { padding: 7px 14px; }
+QPushButton[quiet="true"] { background: transparent; border-color: transparent; padding-left: 6px; padding-right: 6px; }
+QPushButton[quiet="true"]:hover, QPushButton:hover { background: $quiet_hover; }
+QPushButton:pressed { background: $selection; }
+QPushButton[chip="true"] { border-radius: ${pill_radius}px; border: 2px solid $border; padding: 4px 12px; }
+QPushButton[chip="true"]:checked { background: $selection; color: $accent; border-color: $accent; }
+QPushButton[nav="true"] { text-align: left; background: transparent; border-color: transparent; }
+QPushButton[nav="true"]:hover { background: $quiet_hover; }
+QPushButton[nav="true"]:checked { background: $selection; border-color: transparent; color: $accent; }
+QPushButton[nav="true"]:disabled { color: $muted; background: transparent; border-color: transparent; }
+QPushButton[primary="true"] { background: $accent; color: $surface; border-color: $accent; }
+QPushButton[primary="true"]:hover { background: $hover; }
+QPushButton[primary="true"]:pressed { background: $pressed; }
+QPushButton:disabled, QPushButton[primary="true"]:disabled {
+    background: transparent; color: $muted; border-color: $divider;
+}
+QLineEdit, QPlainTextEdit, QComboBox { padding: 5px 8px; }
+QLineEdit { placeholder-text-color: $muted; }
+QComboBox::drop-down { width: 24px; border: 0; }
+QComboBox::down-arrow { image: none; }
+QComboBox:hover { border-color: $accent; }
+QHeaderView::section {
+    background: $canvas; color: $ink; font-weight: 600; border: 0;
+    border-bottom: 1px solid $divider; padding: 7px 8px;
+}
+QTableWidget::item { padding: 4px 8px; border-bottom: 1px solid $divider; }
+QTabWidget::pane { border: 0; border-top: 1px solid $divider; }
+QTabWidget::tab-bar { alignment: left; }
+QTabBar::tab { background: transparent; padding: 6px 14px; border: 2px solid transparent; border-radius: ${control_radius}px; }
+QTabBar::tab:hover { background: $quiet_hover; }
+QTabBar::tab:selected { background: $selection; color: $accent; }
+QPushButton:focus, QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QListWidget:focus,
+QTableWidget:focus, QTabBar::tab:focus, QCheckBox:focus { border: 2px solid $focus; }
+QCheckBox { border: 2px solid transparent; }
+""").substitute(
+    canvas=CANVAS, surface=SURFACE, ink=INK, muted=MUTED, border=BORDER, divider=DIVIDER,
+    accent=ACCENT, hover=HOVER, pressed=PRESSED, focus=FOCUS,
+    selection=SELECTION, quiet_hover=QUIET_HOVER, control_radius=CONTROL_RADIUS,
+    panel_radius=PANEL_RADIUS, pill_radius=PILL_RADIUS,
+    **TONE_INK, **{f"{tone}_fill": fill for tone, fill in TONE_FILL.items()},
+)
 
 
 @cache
@@ -101,6 +130,17 @@ def base_font():
 def apply_theme(window):
     font = base_font()
     window.setFont(font)
+    palette = window.palette()
+    roles = QPalette.ColorRole
+    for role, color in (
+        (roles.Window, CANVAS), (roles.Base, SURFACE), (roles.AlternateBase, CANVAS),
+        (roles.WindowText, INK), (roles.Text, INK), (roles.Button, SURFACE), (roles.ButtonText, INK),
+        (roles.PlaceholderText, MUTED), (roles.Highlight, SELECTION), (roles.HighlightedText, INK),
+    ):
+        palette.setColor(role, QColor(color))
+    for role in (roles.WindowText, roles.Text, roles.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(MUTED))
+    window.setPalette(palette)
     family_rule = f'QWidget {{ font-family: "{DEMO_FAMILY}"; }}' if hedvig_available() else ""
     window.setStyleSheet(STYLE + family_rule)
 
@@ -202,7 +242,7 @@ def draw_icon(painter, name, color):
 
 
 @cache
-def icon(name, color="#42483e"):
+def icon(name, color=MUTED):
     image = QPixmap(32, 32)
     image.setDevicePixelRatio(2)
     image.fill(Qt.GlobalColor.transparent)
@@ -222,10 +262,49 @@ def status(widget, text, tone=""):
     widget.setProperty("tone", tone)
     if isinstance(widget, StatusLabel):
         widget.setContentsMargins(22 if text and tone in TONE_INK else 0, 0, 0, 0)
-    widget.style().unpolish(widget)
-    widget.style().polish(widget)
+    refresh_style(widget)
     if text and changed and widget.isVisible():
         QAccessible.updateAccessibility(QAccessibleAnnouncementEvent(widget, text))
+
+
+def refresh_style(widget):
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
+
+
+def feedback_tone(widget, tone):
+    if widget.property("feedbackTone") != tone:
+        widget.setProperty("feedbackTone", tone)
+        margin = (12, 8, 12, 8) if tone == "error" else (0, 0, 0, 0)
+        widget.layout().setContentsMargins(*margin)
+        refresh_style(widget)
+
+
+class BadgeLabel(QLabel):
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(TONE_FILL.get(self.property("tone"), QUIET_HOVER)))
+        painter.drawRoundedRect(QRectF(self.rect()), self.height() / 2, self.height() / 2)
+        painter.end()
+        super().paintEvent(event)
+
+
+def badge(text="", tone=""):
+    widget = configure_label(BadgeLabel())
+    widget.setWordWrap(False)
+    widget.setContentsMargins(10, 3, 10, 3)
+    widget.setProperty("badge", True)
+    set_badge(widget, text, tone)
+    return widget
+
+
+def set_badge(widget, text, tone=""):
+    widget.setText(text)
+    widget.setProperty("tone", tone)
+    widget.setVisible(bool(text))
+    refresh_style(widget)
 
 
 def button(text, slot=None, *, primary=False, quiet=False, glyph=None):
@@ -240,6 +319,21 @@ def button(text, slot=None, *, primary=False, quiet=False, glyph=None):
     if slot:
         widget.clicked.connect(slot)
     return widget
+
+
+def chip(text):
+    widget = button(text)
+    widget.setCheckable(True)
+    widget.setProperty("chip", True)
+    return widget
+
+
+class SourcePicker(QComboBox):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.translate(self.width() - 23, (self.height() - 16) / 2)
+        draw_icon(painter, "open", MUTED)
 
 
 class Disclosure(QWidget):
@@ -270,6 +364,7 @@ class Disclosure(QWidget):
 class Details(Disclosure):
     def __init__(self, text=""):
         super().__init__()
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         self.value = label(muted=True)
         self.value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.body.addWidget(self.value)
@@ -303,8 +398,45 @@ class WorkpaperTable(QTableWidget):
             super().keyPressEvent(event)
 
 
+BADGE_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+def set_cell_badge(item, tone):
+    item.setData(BADGE_ROLE, tone)
+
+
+class TableBadgeDelegate(QStyledItemDelegate):
+    def sizeHint(self, option, index):
+        hint = super().sizeHint(option, index)
+        return hint + QSize(18, 2) if index.data(BADGE_ROLE) is not None else hint
+
+    def paint(self, painter, option, index):
+        tone = index.data(BADGE_ROLE)
+        if tone is None:
+            super().paint(painter, option, index)
+            return
+        base = QStyleOptionViewItem(option)
+        self.initStyleOption(base, index)
+        text, base.text = base.text, ""
+        base.widget.style().drawControl(QStyle.ControlElement.CE_ItemViewItem, base, painter, base.widget)
+        height = base.fontMetrics.height() + 4
+        width = min(max(1, base.rect.width() - 12), base.fontMetrics.horizontalAdvance(text) + 18)
+        pill = QRectF(base.rect.left() + 8, base.rect.center().y() - height / 2, width, height)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(TONE_FILL.get(tone, QUIET_HOVER)))
+        painter.drawRoundedRect(pill, height / 2, height / 2)
+        painter.setFont(base.font)
+        painter.setPen(QColor(TONE_INK.get(tone, MUTED)))
+        painter.drawText(pill, Qt.AlignmentFlag.AlignCenter,
+                         base.fontMetrics.elidedText(text, Qt.TextElideMode.ElideRight, max(1, width - 12)))
+        painter.restore()
+
+
 def table(name, headings, rows, amounts=()):
     widget = WorkpaperTable(len(rows), len(headings))
+    widget.setItemDelegate(TableBadgeDelegate(widget))
     widget.setAccessibleName(name)
     widget.setHorizontalHeaderLabels(headings)
     widget.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -341,6 +473,7 @@ def confirm(parent, title, message, action):
     dialog.setText(message)
     cancel = dialog.addButton(QMessageBox.StandardButton.Cancel)
     accept = dialog.addButton(action, QMessageBox.ButtonRole.AcceptRole)
+    accept.setProperty("primary", True)
     dialog.setDefaultButton(cancel)
     dialog.setEscapeButton(cancel)
     dialog.exec()

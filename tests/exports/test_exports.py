@@ -600,6 +600,46 @@ def test_largest_vendor_ranked_by_total_category_spend(tmp_path):
     assert "5010 Medical supplies" in text
 
 
+def test_invoice_log_shows_printed_hst_and_other_tax_separately(tmp_path):
+    from caddie_interview.exports import export
+
+    rows = (
+        _register_row("row:aah", "Atlas Animal Health Distribution", "5010 Medical supplies",
+                      "AAH-04970", printed_subtotal=95_545, printed_gross=107_966,
+                      calculated_subtotal=95_545, calculated_gross=107_966,
+                      booked_subtotal=95_545, booked_gross=107_966,
+                      paid=107_966, paid_status="verified", invoice_id="invoice:aah",
+                      hst=12_421),
+        _register_row("row:clear", "Clearwater Diagnostics Lab", "5020 Lab fees",
+                      "CDL-06120", printed_subtotal=None, printed_gross=None,
+                      printed_status="unverified",
+                      calculated_subtotal=211_050, calculated_gross=238_487,
+                      booked_subtotal=255_298, booked_gross=288_487,
+                      paid=238_487, paid_status="verified", invoice_id="invoice:clear"),
+    )
+    snapshot = _snapshot(register=rows)
+    paths = export(snapshot, tmp_path / "reports")
+    from openpyxl import load_workbook
+
+    wb = load_workbook(paths.workbook, data_only=True)
+    log = wb["Invoice log"]
+    headers = [cell.value for cell in log[6]]
+    assert "Printed HST" in headers
+    assert "Printed other tax" in headers
+
+    aah = next(row for row in log.iter_rows(min_row=7) if row[2].value == "AAH-04970")
+    clearwater = next(row for row in log.iter_rows(min_row=7) if row[2].value == "CDL-06120")
+    aah_map = dict(zip(headers, [cell.value for cell in aah]))
+    clear_map = dict(zip(headers, [cell.value for cell in clearwater]))
+
+    # AAH-04970: numeric HST of $124.21.
+    assert aah_map["Printed HST"] == 124.21
+    # Clearwater: obscured printed HST is marked unknown.
+    assert clear_map["Printed HST"] == "unknown"
+    assert clear_map["Printed subtotal"] == "unknown"
+    assert clear_map["Printed gross"] == "unknown"
+
+
 def test_export_does_not_overwrite_original_tracking_workbook(tmp_path):
     from caddie_interview.exports import export
 

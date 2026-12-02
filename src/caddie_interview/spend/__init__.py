@@ -278,17 +278,23 @@ def _calculated_gross(invoice, subtotal, line_ref):
     other_tax = 0
     other_tax_supported = False
     other_tax_refs: list = []
+    other_tax_unknown = False
     if other_tax_verified:
+        # Readable amount, or a supported absence (verified 0).
         other_tax = other_tax_value
         other_tax_supported = True
         other_tax_refs = list(other_claim.refs if other_claim is not None else ())
+    elif other_claim is not None:
+        # A charge may be present but its amount is unknown (unreadable or
+        # unreconciling), so the gross stays unverified.
+        other_tax_unknown = True
 
     gross = subtotal + hst + other_tax
     refs = _unique_refs((*line_ref, *hst_refs, *other_tax_refs))
     reason = hst_reason
-    if not other_tax_supported and other_claim is not None and other_claim.value is None:
-        reason = "; ".join(part for part in (reason, "Other tax unavailable; calculated gross excludes it") if part)
-    status = "verified" if hst_supported else "unverified"
+    if other_tax_unknown:
+        reason = "; ".join(part for part in (reason, "Other tax may be present but its amount is unknown") if part)
+    status = "verified" if (hst_supported and other_tax_supported) else "unverified"
     return Claim(f"{invoice.id}:calculated-gross", gross, status, refs, reason)
 
 

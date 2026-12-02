@@ -15,7 +15,6 @@ import math
 import re
 import subprocess
 import tempfile
-from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
@@ -642,7 +641,7 @@ def _invoice_consistency(text: str) -> int:
     parsed = _extract_invoice_text(text, None)
     if parsed is None:
         return 0
-    vendor, number, invoice_date, due_date, lines, subtotal, hst, other_tax, gross, hst_rate = parsed
+    vendor, number, invoice_date, due_date, lines, subtotal, hst, other_tax, gross, hst_rate, _other_reason = parsed
     if not number or invoice_date is None:
         return 0
     score = 0
@@ -704,6 +703,39 @@ def _detect_rotation(image: Path) -> float:
 # invoices
 
 
+def _contradictory_amounts(line_sum: int, subtotal: int | None, hst: int | None,
+                          other_tax: int | None, gross: int | None) -> tuple[str, ...]:
+    """Return the names of amounts whose printed values disagree with each other."""
+    contradictory: list[str] = []
+    if subtotal is not None and line_sum and abs(line_sum - subtotal) > 2:
+        contradictory.append("subtotal")
+    if subtotal is not None and gross is not None:
+        expected = subtotal + (hst or 0) + (other_tax or 0)
+        if abs(expected - gross) > 2:
+            if hst is not None and hst > 0:
+                contradictory.append("hst")
+            contradictory.append("gross")
+    if hst is not None and gross is not None and hst > gross:
+        if "hst" not in contradictory:
+            contradictory.append("hst")
+    if line_sum and gross is not None and line_sum > gross:
+        if "gross" not in contradictory:
+            contradictory.append("gross")
+    return tuple(dict.fromkeys(contradictory))
+
+
+def _mismatch_message(contradictory: tuple[str, ...], line_sum: int, subtotal: int | None,
+                      hst: int | None, other_tax: int | None, gross: int | None) -> str:
+    parts: list[str] = []
+    if "subtotal" in contradictory:
+        parts.append(f"visible lines sum to {line_sum} cents, but the printed subtotal is {subtotal} cents")
+    if "hst" in contradictory:
+        parts.append("the printed HST does not reconcile with the subtotal and total")
+    if "gross" in contradictory:
+        parts.append("the printed total does not reconcile with the subtotal and tax")
+    return "; ".join(parts) if parts else "Amounts do not reconcile"
+
+
 def _parse_invoice(source: Source, scope: Scope) -> tuple[Invoice | None, ExceptionItem | None]:
     suffix = Path(source.relative_path).suffix.lower()
     unreliable = None
@@ -728,7 +760,7 @@ def _parse_invoice(source: Source, scope: Scope) -> tuple[Invoice | None, Except
             (SourceRef(source.id, "page 1"),),
         )
 
-    vendor, invoice_number, invoice_date, due_date, lines, subtotal, hst, other_tax, gross, hst_rate = parsed
+    vendor, invoice_number, invoice_date, due_date, lines, subtotal, hst, other_tax, gross, hst_rate, other_tax_reason = parsed
     if not vendor or not invoice_number or invoice_date is None:
         return None, ExceptionItem(
             f"invoice-unidentified:{source.id[:8]}", source.id, "invoice-unidentified",
@@ -744,50 +776,52 @@ def _parse_invoice(source: Source, scope: Scope) -> tuple[Invoice | None, Except
         for line_desc, line_qty, line_price, line_amount in lines
     )
 
+    line_sum = sum(line.amount_cents for line in invoice_lines if line.amount_cents is not None)
+    contradictory = _contradictory_amounts(line_sum, subtotal, hst, other_tax, gross)
+
     hst_rate_claim = None
     if hst_rate is not None:
         hst_rate_claim = Claim(f"hst-rate:{invoice_number}", hst_rate, "verified",
                               (SourceRef(source.id, "page 1, totals area"),))
 
-    subtotal_claim = Claim(f"subtotal:{invoice_number}", subtotal, "verified" if subtotal is not None else "unverified", refs,
-                           None if subtotal is not None else "Subtotal not readable")
-    if hst is None and hst_rate is not None:
-        hst_reason = f"HST {hst_rate}% printed; amount obscured"
-    elif hst is None:
-        hst_reason = "HST not readable"
-    else:
-        hst_reason = None
-    hst_claim = Claim(f"hst:{invoice_number}", hst, "verified" if hst is not None else "unverified", refs,
-                      hst_reason)
-    other_tax_claim = Claim(f"other-tax:{invoice_number}", other_tax, "verified" if other_tax is not None else "unverified", refs,
-                            None if other_tax is not None else "Other tax not readable")
-    gross_claim = Claim(f"gross:{invoice_number}", gross, "verified" if gross is not None else "unverified", refs,
-                        None if gross is not None else "Gross total is obscured or not readable")
+    # Identifiers (vendor, number, date) are preserved even when the amounts
+    # contradict. Contradictory amounts are left unverified and flagged for review.
+    def _claim(kind, value, reason_missing):
+        if value is None:
+            reason = reason_missing
+            status = "unverified"
+        elif kind in contradictory or unreliable:
+            reason = "Amounts unverified: OCR did not agree"
+            status = "unverified"
+        else:
+            reason = None
+            status = "verified"
+        return Claim(f"{kind}:{invoice_number}", value, status, refs, reason)
 
-    line_sum = sum(line.amount_cents for line in invoice_lines if line.amount_cents is not None)
+    subtotal_claim = _claim("subtotal", subtotal, "Subtotal not readable")
+    if hst is None and hst_rate is not None:
+        hst_claim = _claim("hst", hst, f"HST {hst_rate}% printed; amount obscured")
+    else:
+        hst_claim = _claim("hst", hst, "HST not readable")
+    if other_tax_reason and other_tax is None:
+        other_tax_claim = _claim("other-tax", other_tax, other_tax_reason)
+    else:
+        other_tax_claim = _claim("other-tax", other_tax, "Other tax not readable")
+    gross_claim = _claim("gross", gross, "Gross total is obscured or not readable")
+
     verification_issue = None
     if unreliable:
-        # Neither OCR candidate supports a reliable amount: leave the amounts
-        # unverified and flag the invoice for review.
-        subtotal_claim = replace(subtotal_claim, status="unverified",
-                                 reason="Amounts unverified: OCR did not agree")
-        hst_claim = replace(hst_claim, status="unverified",
-                            reason="Amounts unverified: OCR did not agree")
-        other_tax_claim = replace(other_tax_claim, status="unverified",
-                                  reason="Amounts unverified: OCR did not agree")
-        gross_claim = replace(gross_claim, status="unverified",
-                              reason="Amounts unverified: OCR did not agree")
         verification_issue = ExceptionItem(
             f"invoice-unreliable:{invoice_number}", f"invoice:{invoice_number}",
             "ocr-unreliable",
             "Neither OCR candidate supports a reliable amount; amounts left unverified",
             refs,
         )
-    elif subtotal is not None and line_sum and line_sum != subtotal:
+    elif contradictory:
         verification_issue = ExceptionItem(
-            f"invoice-lines-mismatch:{invoice_number}", f"invoice:{invoice_number}",
-            "invoice-lines-mismatch",
-            f"Visible lines sum to {line_sum} cents, but the printed subtotal is {subtotal} cents",
+            f"invoice-amounts-mismatch:{invoice_number}", f"invoice:{invoice_number}",
+            "invoice-amounts-mismatch",
+            _mismatch_message(contradictory, line_sum, subtotal, hst, other_tax, gross),
             refs,
         )
 
@@ -879,14 +913,41 @@ def _extract_invoice_text(text: str, source: Source):
     hst = _total_from_lines(raw_lines, ("HST", "GST", "Tax (HST"))
     if re.search(r"HST\s+Exempt|HST\s+is\s+exempt", text):
         hst = 0
-    other_tax = _total_from_lines(raw_lines, ("RST", "Ontario RST", "Other tax"))
     gross = _total_from_lines(raw_lines, ("Balance due", "Total due", "Total amount due"))
+    other_tax, other_tax_reason = _other_tax_state(raw_lines, subtotal, hst, gross)
 
     # The printed rate may be visible even when the tax amount is obscured.
     rate_match = re.search(r"HST\s*(?:\()?(\d+(?:\.\d+)?)\s*%", text)
     hst_rate = Decimal(rate_match.group(1)) if rate_match else None
 
-    return vendor, invoice_number, invoice_date, due_date, lines_data, subtotal, hst, other_tax, gross, hst_rate
+    return (vendor, invoice_number, invoice_date, due_date, lines_data, subtotal, hst,
+            other_tax, gross, hst_rate, other_tax_reason)
+
+
+def _other_tax_state(raw_lines: list[str], subtotal: int | None, hst: int | None,
+                     gross: int | None) -> tuple[int | None, str | None]:
+    """Classify the separate-tax evidence.
+
+    Returns (amount, reason). A visible separate-tax line with a readable
+    amount is verified; a visible line with an unreadable amount is unverified;
+    no separate-tax line with a reconciling total is a supported absence;
+    anything else preserves uncertainty.
+    """
+    label_line = next((line for line in raw_lines
+                       if re.search(r"(?:Ontario\s+RST|RST|Other\s+tax)", line, re.IGNORECASE)), None)
+    if label_line is not None:
+        amount_match = re.search(r"([\d,]+\.\d{2})", label_line)
+        if amount_match:
+            return _money_to_cents(amount_match.group(1)), None
+        label = "Ontario RST" if "RST" in label_line.upper() else "Other tax"
+        return None, f"{label} printed; amount obscured"
+
+    # No separate-tax line: the supported absence needs a fully readable,
+    # reconciling tax area.
+    if subtotal is not None and hst is not None and gross is not None:
+        if abs(subtotal + hst - gross) <= 2:
+            return 0, None
+    return None, "Other tax area cannot be read"
 
 
 def _total_from_lines(raw_lines: list[str], labels: tuple[str, ...]) -> int | None:

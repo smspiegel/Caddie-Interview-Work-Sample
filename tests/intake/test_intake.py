@@ -91,6 +91,11 @@ def test_clearwater_cdl_06120_keeps_lines_with_obscured_totals():
     assert invoice.hst.status == "unverified"
     assert invoice.hst.reason
 
+    # The tax area cannot be read: the other-tax state stays unverified.
+    assert invoice.other_tax.value is None
+    assert invoice.other_tax.status == "unverified"
+    assert "cannot be read" in invoice.other_tax.reason
+
 
 def test_contracts_parse_signed_agreement_and_amendment_as_distinct_versions():
     result = _result()
@@ -199,6 +204,13 @@ def test_rotated_invoice_fixture_preserves_fields_and_amounts(tmp_path):
     assert "226.00" in text
 
 
+def test_supported_absence_of_separate_tax():
+    result = _result()
+    invoice = next(item for item in result.invoices if item.invoice_number == "CS-05290")
+    assert invoice.other_tax.value == 0
+    assert invoice.other_tax.status == "verified"
+
+
 def test_hst_rate_absent_when_no_rate_is_readable():
     result = _result()
     invoice = next(item for item in result.invoices if item.invoice_number == "HIB-07689")
@@ -221,3 +233,105 @@ def test_aa_h_04970_regression_subtotal_hst_gross():
     assert sum(line.amount_cents for line in invoice.lines) == 95_545
     assert invoice.hst_rate is not None
     assert invoice.hst_rate.value == Decimal("13")
+
+
+def _write_mismatched_tax_fixture(path):
+    """Render a readable invoice whose printed HST does not reconcile."""
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+
+    page = canvas.Canvas(str(path), pagesize=letter)
+    page.drawString(72, 700, "Test Vendor Co")
+    page.drawString(72, 680, "Invoice number: TEST-RECON")
+    page.drawString(72, 660, "Invoice date: September 5, 2026")
+    page.drawString(72, 620, "Description Qty Unit price Amount")
+    page.drawString(72, 600, "Consulting, hour 2 100.00 200.00")
+    page.drawString(72, 580, "Subtotal 200.00")
+    page.drawString(72, 560, "HST 13% 50.00")
+    page.drawString(72, 540, "Total due $240.00")
+    page.save()
+
+
+def test_readable_invoice_with_nonreconciling_tax_is_flagged(tmp_path):
+    from caddie_interview.contracts import Scope
+    from caddie_interview.intake import load
+
+    packet = tmp_path / "packet"
+    (packet / "invoices").mkdir(parents=True)
+    _write_mismatched_tax_fixture(packet / "invoices" / "mismatch.pdf")
+    result = load(packet, Scope("lakeshore", "2026-09"))
+
+    invoice = result.invoices[0]
+    # Readable identifiers are preserved.
+    assert invoice.vendor == "Test Vendor Co"
+    assert invoice.invoice_number == "TEST-RECON"
+    assert invoice.invoice_date == date(2026, 9, 5)
+    # The subtotal reconciles with the visible lines.
+    assert invoice.subtotal.value == 20_000
+    assert invoice.subtotal.status == "verified"
+    # The tax does not reconcile with subtotal + HST and the printed total.
+    assert invoice.hst.value == 5_000
+    assert invoice.hst.status == "unverified"
+    assert invoice.gross_total.value == 24_000
+    assert invoice.gross_total.status == "unverified"
+    assert any("amounts-mismatch" in issue.code for issue in result.exceptions)
+
+
+def test_forced_original_candidate_amounts_are_validated(monkeypatch):
+    """When no alternate candidate is available, the chosen result is still
+    validated: a readable invoice whose tax does not reconcile is flagged."""
+    import caddie_interview.intake as intake
+
+    original_fn = intake._ocr_image_invoice_bytes
+
+    def forced(content):
+        # Simulate: no straightened candidate available.
+        with __import__("tempfile").TemporaryDirectory() as directory:
+            image = Path(directory) / "invoice.img"
+            image.write_bytes(content)
+            return intake._ocr_psm(image, "3"), None
+
+    monkeypatch.setattr(intake, "_ocr_image_invoice_bytes", forced)
+
+    result = _result()
+    invoice = next(item for item in result.invoices if item.invoice_number == "AAH-04970")
+    assert invoice.invoice_number == "AAH-04970"
+    assert invoice.vendor == "Atlas Animal Health Distribution"
+    assert invoice.invoice_date == date(2026, 9, 10)
+    assert invoice.hst.status == "unverified"
+    assert invoice.gross_total.status == "unverified"
+    assert any("amounts-mismatch" in issue.code for issue in result.exceptions)
+
+
+def _write_obscured_other_tax_fixture(path):
+    """Render an invoice whose separate-tax line is visible but its amount is missing."""
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+
+    page = canvas.Canvas(str(path), pagesize=letter)
+    page.drawString(72, 700, "Test Vendor Co")
+    page.drawString(72, 680, "Invoice number: TEST-RST")
+    page.drawString(72, 660, "Invoice date: September 5, 2026")
+    page.drawString(72, 620, "Description Qty Unit price Amount")
+    page.drawString(72, 600, "Consulting, hour 2 100.00 200.00")
+    page.drawString(72, 580, "Subtotal 200.00")
+    page.drawString(72, 560, "HST 13% 26.00")
+    page.drawString(72, 540, "Ontario RST 8%")
+    page.drawString(72, 520, "Total due $240.00")
+    page.save()
+
+
+def test_visible_other_tax_charge_with_unreadable_amount_is_flagged(tmp_path):
+    from caddie_interview.contracts import Scope
+    from caddie_interview.intake import load
+
+    packet = tmp_path / "packet"
+    (packet / "invoices").mkdir(parents=True)
+    _write_obscured_other_tax_fixture(packet / "invoices" / "rst.pdf")
+    result = load(packet, Scope("lakeshore", "2026-09"))
+
+    invoice = result.invoices[0]
+    assert invoice.invoice_number == "TEST-RST"
+    assert invoice.other_tax.value is None
+    assert invoice.other_tax.status == "unverified"
+    assert "obscured" in invoice.other_tax.reason

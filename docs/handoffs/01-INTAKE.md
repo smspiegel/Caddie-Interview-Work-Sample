@@ -10,5 +10,6 @@
 - Extract declared counts and summaries separately from visible bank rows. Parse signed agreements and effective amendments as distinct versions.
 - Preserve invoice line data when the printed total is obscured. Keep QF Plumbing's GL record available with no invented invoice. Keep invoice PDFs and photos as supplied.
 - Populate `Invoice.hst_rate` with a source-linked `Claim[Decimal]` for a readable printed HST rate, including when the printed tax amount is obscured. Use percentage points, so 13% is `Decimal("13")`. Keep the tax amount in cents in `Invoice.hst`.
+- Use the [separate-tax claim rules](CONTRACTS.md#separate-tax-evidence) for `Invoice.other_tax`. Record verified zero only when readable evidence supports it. Use an unverified unknown when the totals area cannot establish the charge or its amount.
 
 **Check:** `uv run pytest tests/intake`. Verify the operating statement's visible pages are 1, 2, and 4 with 53 rows of 73 declared. Check the scanned payroll statement, the first-month payables, and Clearwater CDL-06120 with obscured printed totals. Parse a fixture labeled “Operating” with a different printed account number and verify it cannot be mapped to `1000`.

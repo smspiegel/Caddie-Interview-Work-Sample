@@ -120,7 +120,7 @@ def _clearwater_invoice():
         lines,
         Claim("subtotal", None, "unverified", (ref,), "Printed subtotal is obscured"),
         Claim("hst", None, "unverified", (ref,), "Printed HST is obscured"),
-        Claim("other-tax", None, "unverified", (ref,), "Other tax is obscured"),
+        Claim("other-tax", None, "unverified", (ref,), "Other tax not readable"),
         Claim("gross", None, "unverified", (ref,), "Invoice totals are obscured"),
     )
 
@@ -644,7 +644,8 @@ def test_clearwater_uses_structured_rate_for_calculated_gross():
     row = next(item for item in result.register if item.invoice_number == "CDL-06120")
     # Decimal("13") points applied to $2,110.50 gives $2,384.87 after rounding.
     assert row.calculated_gross.value == 238_487
-    assert row.calculated_gross.status == "verified"
+    # The other tax area is unreadable, so the gross is not verified.
+    assert row.calculated_gross.status == "unverified"
     assert any(ref.locator == "page 1, tax" for ref in row.calculated_gross.refs)
     # The printed gross stays obscured.
     assert row.printed_gross.value is None
@@ -688,7 +689,7 @@ def test_missing_other_tax_keeps_gross_verified_from_rate_only():
         (InvoiceLine("Work", Decimal("1"), Decimal("100.00"), 10_000, ref),),
         Claim("subtotal", 10_000, "verified", (ref,)),
         Claim("hst", None, "unverified", (ref,), "Printed HST is obscured"),
-        Claim("other-tax", None, "unverified", (ref,), "Other tax is obscured"),
+        Claim("other-tax", 0, "verified", (ref,)),
         Claim("gross", None, "unverified", (ref,), "Gross total is obscured"),
         Claim("hst-rate", Decimal("13"), "verified", (rate_ref,)),
     )
@@ -697,7 +698,7 @@ def test_missing_other_tax_keeps_gross_verified_from_rate_only():
     result = review(data, BankResult(), CarryForward())
 
     row = next(item for item in result.register if item.invoice_number == "RATE-2")
-    # HST from the verified rate; other tax unavailable and not required.
+    # HST from the verified rate; other tax supported absent (0).
     assert row.calculated_gross.value == 11_300
     assert row.calculated_gross.status == "verified"
 
@@ -720,4 +721,72 @@ def test_unverified_rate_keeps_gross_unverified_even_with_verified_other_tax():
 
     row = next(item for item in result.register if item.invoice_number == "RATE-3")
     assert row.calculated_gross.value == 11_400
+    assert row.calculated_gross.status == "unverified"
+
+
+def test_other_tax_present_but_unreadable_keeps_gross_unverified():
+    src = _source("invoices/unreadable-other-tax.pdf", "invoice", b"fixture")
+    ref = _ref(src, "page 1")
+    rate_ref = _ref(src, "page 1, tax")
+    invoice = Invoice(
+        "invoice:RST-1", "Example Vendor", "RST-1", date(2026, 9, 4), None,
+        (InvoiceLine("Work", Decimal("1"), Decimal("100.00"), 10_000, ref),),
+        Claim("subtotal", 10_000, "verified", (ref,)),
+        Claim("hst", None, "unverified", (ref,), "Printed HST is obscured"),
+        Claim("other-tax", None, "unverified", (ref,), "Ontario RST printed; amount obscured"),
+        Claim("gross", None, "unverified", (ref,), "Gross total is obscured"),
+        Claim("hst-rate", Decimal("13"), "verified", (rate_ref,)),
+    )
+    data = IntakeResult(scope=SCOPE, gl_lines=(), invoices=(invoice,))
+
+    result = review(data, BankResult(), CarryForward())
+
+    row = next(item for item in result.register if item.invoice_number == "RST-1")
+    # HST is calculated from the verified rate, but the unreadable other tax
+    # keeps the gross unverified.
+    assert row.calculated_gross.value == 11_300
+    assert row.calculated_gross.status == "unverified"
+
+
+def test_other_tax_absent_keeps_gross_verified_from_rate():
+    src = _source("invoices/absent-other-tax.pdf", "invoice", b"fixture")
+    ref = _ref(src, "page 1")
+    rate_ref = _ref(src, "page 1, tax")
+    invoice = Invoice(
+        "invoice:RST-2", "Example Vendor", "RST-2", date(2026, 9, 4), None,
+        (InvoiceLine("Work", Decimal("1"), Decimal("100.00"), 10_000, ref),),
+        Claim("subtotal", 10_000, "verified", (ref,)),
+        Claim("hst", None, "unverified", (ref,), "Printed HST is obscured"),
+        Claim("other-tax", 0, "verified", (ref,)),
+        Claim("gross", None, "unverified", (ref,), "Gross total is obscured"),
+        Claim("hst-rate", Decimal("13"), "verified", (rate_ref,)),
+    )
+    data = IntakeResult(scope=SCOPE, gl_lines=(), invoices=(invoice,))
+
+    result = review(data, BankResult(), CarryForward())
+
+    row = next(item for item in result.register if item.invoice_number == "RST-2")
+    assert row.calculated_gross.value == 11_300
+    assert row.calculated_gross.status == "verified"
+
+
+def test_legacy_record_with_unknown_other_tax_stays_unverified():
+    src = _source("invoices/legacy.pdf", "invoice", b"legacy fixture")
+    ref = _ref(src, "page 1")
+    invoice = Invoice(
+        "invoice:LEG-1", "Example Vendor", "LEG-1", date(2026, 9, 4), None,
+        (InvoiceLine("Work", Decimal("1"), Decimal("100.00"), 10_000, ref),),
+        Claim("subtotal", 10_000, "verified", (ref,)),
+        Claim("hst", None, "unverified", (ref,), "Printed HST is obscured"),
+        Claim("other-tax", None, "unverified", (ref,), "Other tax not readable"),
+        Claim("gross", None, "unverified", (ref,), "Gross total is obscured"),
+    )
+    data = IntakeResult(scope=SCOPE, gl_lines=(), invoices=(invoice,))
+
+    result = review(data, BankResult(), CarryForward())
+
+    row = next(item for item in result.register if item.invoice_number == "LEG-1")
+    # Legacy record: no structured rate, no readable other tax — the 13%
+    # fallback stays unverified.
+    assert row.calculated_gross.value == 11_300
     assert row.calculated_gross.status == "unverified"

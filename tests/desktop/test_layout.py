@@ -1,0 +1,272 @@
+"""Drive a different month through the desktop with data from shared builders."""
+
+from dataclasses import replace
+from datetime import UTC, date, datetime
+from io import BytesIO
+
+import pytest
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QComboBox, QFileDialog, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QTableWidget
+from reportlab.pdfgen.canvas import Canvas
+
+from caddie_interview.contracts import (
+    BankResult, Claim, ContractComparison, Coverage, Decision, ExceptionItem, RegisterRow, ReportFigure,
+    Scope, SourceRef,
+)
+from tests.desktop.test_workflow import FixtureCoordinator, qt, wait_until
+from tests.fixtures import contract_version, revision, source, statement
+
+
+OCTOBER = Scope("lakeshore", "2026-10")
+
+
+def fixture_pdf(title, *lines):
+    buffer = BytesIO()
+    canvas = Canvas(buffer, pagesize=(370, 470))
+    canvas.setFont("Helvetica-Bold", 17)
+    canvas.drawString(24, 432, title)
+    canvas.setFont("Helvetica", 12)
+    for index, line in enumerate(lines):
+        canvas.drawString(24, 392 - 24 * index, line)
+    canvas.save()
+    return buffer.getvalue()
+
+
+def october_close():
+    bank = source("bank_statements/oct-operating.pdf", "statement",
+                  fixture_pdf("Operating statement", "Account 2400 | October 2026", "Page 1 of 3"))
+    inv = source("invoices/oct-harbor.pdf", "invoice",
+                 fixture_pdf("Harbor Sterilization", "Invoice HS-17", "Printed total covered"))
+    juniper = source("invoices/oct-juniper.pdf", "invoice",
+                     fixture_pdf("Juniper Supply", "Invoice JS-18", "Total $95.00 CAD"))
+    agreement = source("contracts/oct-birch.pdf", "contract",
+                       fixture_pdf("Birch Linen Service", "Signed agreement", "Approved rate $220.00 CAD"))
+    bank_ref = SourceRef(bank.id, "page 1")
+    image_ref = SourceRef(inv.id, "page 1, totals area")
+    juniper_ref = SourceRef(juniper.id, "page 1, total")
+    agreement_ref = SourceRef(agreement.id, "page 1, approved rate")
+    unresolved = ExceptionItem("oct:scan", "bill:17", "invoice-total-obscured",
+                               "Printed total is covered", (image_ref,))
+    acknowledged = ExceptionItem("oct:bank", "2400", "statement_incomplete",
+                                 "Statement page 2 is missing", (bank_ref,))
+    amount = Claim("calc", 17050, "verified", (image_ref,))
+    row = RegisterRow(
+        "bill:17", "Harbor Sterilization", "HS-17", "invoice:17", None, date(2026, 10, 10),
+        "Supplies", printed_gross=Claim("gross", None, "unverified", (image_ref,),
+                                        "Printed total is covered"),
+        calculated_subtotal=amount, paid=Claim("paid", 17050, "unverified", (bank_ref,)),
+        refs=(image_ref, bank_ref),
+    )
+    clean_amount = Claim("juniper-gross", 9500, "verified", (juniper_ref,))
+    clean = RegisterRow("bill:18", "Juniper Supply", "JS-18", "invoice:18", None, date(2026, 10, 11),
+                        "Supplies", printed_gross=clean_amount, paid=clean_amount, refs=(juniper_ref,))
+    stmt = statement(account_code="2400", period_start=date(2026, 10, 1), period_end=date(2026, 10, 31),
+                     observed_pages=(1, 3), declared_page_count=3, declared_transaction_count=12,
+                     source=bank_ref)
+    version = contract_version(vendor="Birch Linen Service", rate_cents=22000, source=agreement_ref)
+    comparison = ContractComparison(
+        version.vendor, version.version_id, version.rate_cents, "invoice:birch",
+        Claim("birch-invoiced", 22000, "verified", (agreement_ref,)),
+        Claim("birch-variance", 0, "verified", (agreement_ref,)), (agreement_ref,),
+    )
+    sources = (bank, inv, juniper, agreement)
+    snapshot = revision(
+        scope=OCTOBER, revision_id="october-reviewed-17", opening_payables=(),
+        intake_refs=tuple(SourceRef(file.id, file.relative_path) for file in sources),
+        reconciliation=BankResult(coverage=(Coverage("2400", 8, 12, (2,)),), statements=(stmt,)),
+        register=(row, clean), exceptions=(unresolved, acknowledged),
+        contract_comparisons=(comparison,), contracts=(version,),
+        decisions=(Decision(acknowledged.id, "acknowledge", "Dana", datetime(2026, 11, 1, tzinfo=UTC),
+                            "Awaiting a complete statement", (bank_ref,)),),
+        report_figures=(ReportFigure("invoiced", "October invoiced spend", 17050, "verified", (), (image_ref,)),),
+    )
+    return snapshot, sources
+
+
+def texts(parent):
+    return "\n".join(label.text() for label in parent.findChildren(QLabel) if label.isVisible())
+
+
+def test_second_month_documents_show_files_and_coverage_after_checks(qt, tmp_path, monkeypatch):
+    from caddie_interview.desktop import CloseWindow
+
+    coordinator = FixtureCoordinator()
+    coordinator.snapshot = None
+    window = CloseWindow(coordinator, OCTOBER)
+    window.show()
+    assert window.primary.text() == "Choose folder…"
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(tmp_path))
+    window.primary.click()
+    coordinator.snapshot, _ = october_close()
+    window.primary.click()
+    wait_until(lambda: window.job is None)
+    assert window.pages.currentIndex() == 0
+    found = window.pages.currentWidget().findChild(QTableWidget, "packetFiles")
+    entries = " ".join(found.item(r, c).text() for r in range(found.rowCount()) for c in range(found.columnCount()))
+    assert "oct-operating.pdf" in entries and "oct-harbor.pdf" in entries
+    assert "8 of 12" in entries and "Missing page 2" in entries
+    assert window.primary.text() == "Review exceptions"
+    window.close()
+
+
+def test_second_month_selected_record_and_clean_section(qt):
+    from caddie_interview.desktop import CloseWindow
+
+    coordinator = FixtureCoordinator()
+    coordinator.snapshot, _ = october_close()
+    window = CloseWindow(coordinator, OCTOBER)
+    window.resize(1300, 800)
+    window.show()
+    assert window.primary.text() == "Resume close"
+    window.primary.click()
+    wait_until(lambda: window.job is None)
+    tabs = window.pages.currentWidget()
+    tabs.setCurrentIndex(2)
+    page = tabs.currentWidget()
+    grid = page.findChild(QTableWidget)
+    grid.setCurrentCell(0, 0)
+    qt.processEvents()
+    current = texts(page)
+    assert "Harbor Sterilization" in current
+    assert "oct-harbor.pdf" in page.findChild(QComboBox).currentText()
+    assert "Unavailable" in current and "$170.50" in current and "Unverified" in current
+    assert window.primary.property("primary") is False
+    grid.setCurrentCell(1, 0)
+    qt.processEvents()
+    assert "Juniper Supply" in texts(page)
+    assert "No exceptions for this record" in texts(page)
+    assert window.primary.property("primary") is True
+    window.resize(760, 720)
+    qt.processEvents()
+    opener = page.findChild(QPushButton, "openRecord")
+    assert opener.isVisible() and opener.isEnabled()
+    assert "Juniper Supply" not in texts(page)
+    inspected = []
+
+    def dismiss_details():
+        dialog = qt.activeModalWidget()
+        inspected.append((dialog.width(), dialog.findChild(QPlainTextEdit).toPlainText()))
+        dialog.reject()
+
+    QTimer.singleShot(0, dismiss_details)
+    opener.click()
+    width, detail = inspected[0]
+    assert width <= window.width() and "$95.00 · Verified" in detail
+    window.close()
+
+
+def test_second_month_export_counts_acknowledged_gaps_and_uses_one_destination(qt, tmp_path, monkeypatch):
+    from caddie_interview.desktop import CloseWindow
+
+    coordinator = FixtureCoordinator()
+    coordinator.snapshot, _ = october_close()
+    window = CloseWindow(coordinator, OCTOBER)
+    window.show()
+    window.primary.click()
+    wait_until(lambda: window.job is None)
+    window.primary.click()
+    review = window.pages.currentWidget()
+    summary = texts(review)
+    assert "1 outstanding" in summary and "1 acknowledged" in summary
+    assert "draft" in summary and "disclose" in summary
+    assert "october-reviewed-17" in summary
+    destinations = []
+
+    def pick(*args):
+        destinations.append(args)
+        return str(tmp_path)
+
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", pick)
+    window.primary.click()
+    wait_until(lambda: window.job is None)
+    output = texts(review)
+    assert len(destinations) == 1
+    assert str(tmp_path) in output and "close.xlsx" in output and "close.pdf" in output
+    assert coordinator.calls[-1] == ("export", OCTOBER, "october-reviewed-17", tmp_path)
+    window.close()
+
+
+def test_checks_failure_keeps_folder_and_can_retry(qt, tmp_path, monkeypatch):
+    from caddie_interview.desktop import CloseWindow
+
+    coordinator = FixtureCoordinator()
+    coordinator.snapshot = None
+    run = coordinator.run
+    attempts = []
+
+    def flaky(folder, scope):
+        attempts.append(folder)
+        if len(attempts) == 1:
+            raise OSError("The source folder was temporarily unavailable.")
+        return run(folder, scope)
+
+    coordinator.run = flaky
+    window = CloseWindow(coordinator, OCTOBER)
+    window.show()
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(tmp_path))
+    window.primary.click()
+    window.primary.click()
+    wait_until(lambda: window.job is None)
+    assert "Run checks failed" in window.status.text()
+    assert str(tmp_path) in texts(window.pages.currentWidget())
+    assert window.primary.text() == "Run checks" and window.primary.isEnabled()
+    coordinator.snapshot, _ = october_close()
+    window.primary.click()
+    wait_until(lambda: window.job is None)
+    assert window.primary.text() == "Review exceptions"
+    assert window.status.property("tone") != "error"
+    assert attempts == [tmp_path, tmp_path]
+    window.close()
+
+
+@pytest.mark.parametrize("point_size", [12, 17])
+def test_typography_roles_match_across_desktop_pages(qt, point_size):
+    from PySide6.QtGui import QFont
+
+    from caddie_interview.desktop import CloseWindow
+
+    original = qt.font()
+    font = QFont(original)
+    font.setPointSize(point_size)
+    qt.setFont(font)
+    coordinator = FixtureCoordinator()
+    coordinator.snapshot, _ = october_close()
+    window = CloseWindow(coordinator, OCTOBER)
+    window.resize(1760, 850)
+    window.show()
+    try:
+        title_size = window.heading.font().pointSizeF()
+        assert window.heading.property("typeRole") == "title"
+        assert title_size > point_size
+        assert window.documents.title.property("typeRole") == "section"
+        section_size = window.documents.title.font().pointSizeF()
+        assert point_size < section_size < title_size
+        window.primary.click()
+        wait_until(lambda: window.job is None)
+        tabs = window.pages.widget(1)
+        tabs.setCurrentIndex(2)
+        grid = tabs.currentWidget().findChild(QTableWidget)
+        grid.setCurrentCell(0, 0)
+        qt.processEvents()
+        inspector = tabs.currentWidget()
+        claim_state = next(x for x in tabs.currentWidget().findChildren(QLabel)
+                           if x.isVisible() and x.text() == "Unverified")
+        assert claim_state.font().pointSizeF() == point_size
+        record_headings = [x for x in inspector.findChildren(QLabel)
+                           if x.isVisible() and x.property("typeRole") == "section"]
+        assert len(record_headings) >= 3
+        assert {x.font().pointSizeF() for x in record_headings} == {section_size}
+        window.primary.click()
+        qt.processEvents()
+        sections = [x for x in window.export_page.findChildren(QLabel)
+                    if x.isVisible() and x.property("typeRole") == "section"]
+        assert len(sections) >= 3
+        assert {x.font().pointSizeF() for x in sections} == {section_size}
+        assert window.heading.font().pointSizeF() == title_size
+        controls = (*window.navigation, window.primary, tabs.tabBar(), grid.horizontalHeader(), claim_state,
+                    inspector.findChild(QComboBox), inspector.findChild(QLineEdit))
+        assert {x.font().pointSizeF() for x in controls} == {point_size}
+        assert {x.font().family() for x in (*controls, *sections, window.heading)} == {window.font().family()}
+    finally:
+        window.close()
+        qt.setFont(original)

@@ -469,6 +469,8 @@ def _write_workbook(snapshot, path):
             cell.border = border
 
     def body_cell(ws, row, col, value, money=False):
+        if money and value is None:
+            value = "unknown"
         cell = ws.cell(row=row, column=col, value=value)
         cell.font = body_font
         cell.alignment = wrap
@@ -529,11 +531,12 @@ def _write_workbook(snapshot, path):
 
     # ----- Invoice log -----
     ws = wb.create_sheet("Invoice log")
-    title_block(ws, "Invoice log", f"{snapshot.scope.clinic_id} / {snapshot.scope.period}", 15)
-    status_block(ws, 3, [("Revision", snapshot.revision_id), ("Status", snapshot.state)], 15)
+    title_block(ws, "Invoice log", f"{snapshot.scope.clinic_id} / {snapshot.scope.period}", 17)
+    status_block(ws, 3, [("Revision", snapshot.revision_id), ("Status", snapshot.state)], 17)
     header_row(ws, 6, [
         "Invoice date", "Vendor", "Invoice no.", "GL account", "Contract vendor?",
-        "Printed subtotal", "Printed gross", "Calculated subtotal", "Calculated gross",
+        "Printed subtotal", "Printed HST", "Printed other tax", "Printed gross",
+        "Calculated subtotal", "Calculated gross",
         "Booked subtotal", "Booked gross", "Paid (incl HST)", "Payment verification",
         "Source", "Notes",
     ])
@@ -547,6 +550,8 @@ def _write_workbook(snapshot, path):
             register["category"],
             "Y" if _normalize_vendor(register["vendor"]) in contract_vendors else "N",
             _claim_value(register["printed_subtotal"]),
+            _claim_value(register["printed_hst"]),
+            _claim_value(register["printed_other_tax"]),
             _claim_value(register["printed_gross"]),
             _claim_value(register["calculated_subtotal"]),
             _claim_value(register["calculated_gross"]),
@@ -556,9 +561,9 @@ def _write_workbook(snapshot, path):
             register["payment_verification"],
             register["source"],
             register["notes"],
-        ], money_cols=(6, 7, 8, 9, 10, 11, 12))
+        ], money_cols=(6, 7, 8, 9, 10, 11, 12, 13, 14))
         row += 1
-    autosize(ws, [16, 34, 16, 22, 16, 17, 17, 17, 17, 17, 17, 17, 30, 18, 34])
+    autosize(ws, [16, 34, 16, 22, 16, 17, 17, 17, 17, 17, 17, 17, 17, 17, 30, 18, 34])
 
     # ----- Open payables -----
     ws = wb.create_sheet("Open payables")

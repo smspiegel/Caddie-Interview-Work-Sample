@@ -34,6 +34,18 @@ Read the field lists as dataclass attributes. Collections are tuples. Money fiel
 - **`ContractComparison`** has vendor, selected contract version ID, effective rate, optional invoice ID, invoiced subtotal claim, before-HST variance claim, and sources.
 - **`CloseSnapshot`** has scope, revision ID, state, intake references, reconciliation detail, register, contract comparisons, opening and ending payables, report figures, exceptions, and decisions. Each report figure carries claim IDs and evidence references. `Finalized with evidence exceptions` locks the export revision and retains its open exceptions.
 
+### Separate tax evidence
+
+Use the existing `Invoice.other_tax: Claim[int]` and copy the claim to `RegisterRow.printed_other_tax`. The amount covers taxes separate from HST.
+
+| Invoice evidence | Claim from Intake | Use in Spend |
+| --- | --- | --- |
+| The readable totals support no separate tax charge, including an explicit zero | `value=0`, `status="verified"`, with a reference to the supporting totals | Include zero in the recalculation and retain its reference. |
+| A separate charge has a readable, supported amount | `value=<amount in cents>`, `status="verified"`, with a reference to the charge | Include the verified cents and retain their reference. |
+| The amount is unreadable or the presence of a charge is unclear | `value=None`, `status="unverified"`, with available references and a reason | If a partial gross estimate is shown, mark it unverified and disclose that separate tax is unknown. |
+
+Spend uses the claim's value and status. The reason is for review. A missing claim or legacy unverified claim supplies no verified amount. This convention uses the existing snapshot fields and encoding. Saved revisions and their claims remain readable as recorded.
+
 ## Public entry points
 
 | Owner | Entry point |

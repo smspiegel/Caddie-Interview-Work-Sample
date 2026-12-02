@@ -47,14 +47,23 @@ def test_september_finalized_exports_and_backup_recovery(tmp_path):
                        for row in sheet.values for cell in row)
             clearwater = next(row for row in workbook["Open payables"].values if row[1] == "CDL-06120")
             assert clearwater[3] == 500
-            invoice = next(row for row in workbook["Invoice log"].values if row[2] == "CDL-06120")
-            assert invoice[6] is None
-            assert invoice[10:12] == (2884.87, 2384.87)
+            log_rows = workbook["Invoice log"].iter_rows(min_row=6, values_only=True)
+            headers = next(log_rows)
+            invoices = {}
+            for row in log_rows:
+                invoice = dict(zip(headers, row, strict=True))
+                invoices[invoice["Invoice no."]] = invoice
+            invoice = invoices["CDL-06120"]
+            assert invoice["Printed gross"] == "unknown"
+            assert invoice["Calculated gross"] == 2384.87
+            assert invoice["Booked gross"] == 2884.87
+            assert invoice["Paid (incl HST)"] == 2384.87
+            assert invoices["AAH-04970"]["Printed HST"] == 124.21
             review = next(
                 row for row in workbook["Exceptions and evidence"].values
                 if row[1] == "invoice:CDL-06120" and row[2] == "payment-vs-booked"
             )
-            assert "$500.00" in review[3]
+            assert "$500.00 booked residual under review" in review[3]
         finally:
             workbook.close()
         pdf_text = run(["pdftotext", str(artifacts.pdf), "-"], check=True, capture_output=True, text=True).stdout

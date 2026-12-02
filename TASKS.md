@@ -14,6 +14,10 @@
 - Test each workflow independently, then test the handoffs through PDF and workbook export.
 - Test workspace recovery from the last verified backup before packaging.
 - Walk through the demo with the original September files, including missing and obscured evidence. Verify that corrections, attachments, and acknowledgments are recorded against the original items.
+- Implement the [separate-tax claim convention](docs/handoffs/CONTRACTS.md#separate-tax-evidence) in Intake and Spend. Cover supported zero, readable charges, and unknown charges.
+- Implement production draft-note persistence in Workspace and Coordinator. Verify that notes can be reopened and that save failures are visible.
+- Implement evidence-backed manual corrections with an explicit apply action and an audit record. Keep finalized revisions accessible.
+- Implement explicit contract rate approvals tied to the signed amendment, effective date, and approving reviewer.
 
 ## In progress
 

@@ -133,7 +133,7 @@ def test_finalize_requires_explicit_disclosure_and_exports_locked_revision(qt, t
 
     QTimer.singleShot(0, enter_reviewer)
     window.finalize_action.click()
-    assert observed == [(False, f"Acknowledge {ISSUE.message}", [])]
+    assert observed == [(False, "Acknowledge Printed invoice totals are obscured.", [])]
     wait_until(lambda: window.primary.text() == "Export finalized close…")
     assert coordinator.calls == [("finalize", SCOPE, "Dana", (ISSUE.id,))]
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))

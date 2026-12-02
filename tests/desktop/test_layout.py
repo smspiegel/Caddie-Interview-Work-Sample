@@ -456,3 +456,49 @@ def test_workpaper_palette_meets_text_contrast():
     assert all(contrast(*colors) >= 4.5 for colors in pairs)
     assert contrast(FOCUS, SURFACE) >= 3 and contrast(FOCUS, SELECTION) >= 3
     assert contrast(BORDER, SURFACE) >= 3 and contrast(BORDER, CANVAS) >= 3
+
+
+def test_invoice_gap_skip_then_acknowledge_preserves_unverified_claim(qt):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QLineEdit
+
+    from caddie_interview.desktop import CloseWindow
+
+    coordinator = FixtureCoordinator()
+    coordinator.snapshot, _ = october_close()
+    window = CloseWindow(coordinator, OCTOBER)
+    window.show()
+    window.primary.click()
+    wait_until(lambda: window.job is None)
+    tabs = window.pages.currentWidget()
+    tabs.setCurrentIndex(2)
+    page = tabs.currentWidget()
+    page.select_record("bill:17")
+    qt.processEvents()
+    skip = next(b for b in page.inspector.findChildren(QPushButton) if b.text() == "Skip for now")
+    skip.click()
+    assert coordinator.calls == []
+    page.select_record("bill:17")
+    qt.processEvents()
+    acknowledge = next(b for b in page.inspector.findChildren(QPushButton) if b.text() == "Acknowledge gap…")
+
+    def fill():
+        dialog = qt.activeModalWidget()
+        fields = dialog.findChildren(QLineEdit)
+        fields[0].setText("Dana")
+        fields[1].setText("Clearer copy requested")
+        next(b for b in dialog.findChildren(QPushButton) if b.text() == "Acknowledge gap").click()
+
+    QTimer.singleShot(0, fill)
+    acknowledge.click()
+    wait_until(lambda: window.job is None)
+    decision = coordinator.calls[-1][2]
+    assert decision.subject_id == "oct:scan" and decision.action == "acknowledge"
+    assert decision.reason == "Clearer copy requested"
+    assert coordinator.snapshot.register[0].printed_gross.status == "unverified"
+    page = window.pages.currentWidget().currentWidget()
+    assert page.grid.item(0, 1).text() == "Acknowledged"
+    printed_status = next(label for label in page.inspector.findChildren(QLabel)
+                          if label.accessibleName() == "Printed total evidence status")
+    assert printed_status.text() == "Unverified"
+    window.close()

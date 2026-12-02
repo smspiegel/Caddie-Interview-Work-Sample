@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..contracts import DRAFT, Claim, Decision, SourceRef
+from ..contracts import DRAFT, Claim, Decision, ExceptionItem, SourceRef
 from .ui_kit import (
     GAP, INSET, SPACE, Details, Disclosure, SourcePicker, badge, button, chip, confirm, dialog_layout, heading,
     label, rule, scrolled, set_cell_badge, status, status_label, table,
@@ -75,6 +75,19 @@ def review_counts(snapshot):
     return len(snapshot.exceptions) - acknowledged, acknowledged
 
 
+def finding_text(snapshot, issue):
+    for statement in snapshot.reconciliation.statements:
+        for line in statement.rows:
+            if line.id == issue.subject_id and issue.code == "unmatched_bank_line":
+                return f"{line.date:%b} {line.date.day} {line.description.lower()} has no matching ledger entry."
+    for line in snapshot.reconciliation.gl_lines:
+        if line.id == issue.subject_id and issue.code in {"unmatched_gl_row", "unverifiable_coverage"}:
+            subject = line.counterparty or line.account_name
+            ending = "has no matching bank transaction" if issue.code == "unmatched_gl_row" else "cannot be verified from the supplied statement"
+            return f"{line.posting_date:%b} {line.posting_date.day} {subject} {ending}."
+    return INVOICE_NOTICES.get(issue.code, issue.message)
+
+
 def coverage_text(coverage, statement):
     observed = coverage.observed_row_count if coverage else len(statement.rows)
     declared = coverage.declared_row_count if coverage else statement.declared_transaction_count
@@ -105,6 +118,7 @@ class Record:
     issues: tuple[str, ...] = ()
     review_action: str = ""
     attachment_target: str | None = None
+    findings: tuple[ExceptionItem, ...] = ()
 
 
 def review_tabs(snapshot, coordinator, inspect, attach):
@@ -147,7 +161,8 @@ def review_tabs(snapshot, coordinator, inspect, attach):
             elif issue.code in STATEMENT_SOURCE_GAPS and issue.subject_id in account_codes | statement_accounts.keys():
                 attachment = "Attach complete statement…"
         return Record(issue.id, f"{name}\n{issue.message}" if name else issue.message, issue.refs,
-                      attachment=attachment, attachment_target=row.id if row and row.id != issue.subject_id else None)
+                      attachment=attachment, attachment_target=row.id if row and row.id != issue.subject_id else None,
+                      findings=(issue,))
 
     exception_records = [exception_record(issue) for issue in issues]
     add("Exceptions", ("Exception", "Review status"),
@@ -172,12 +187,14 @@ def review_tabs(snapshot, coordinator, inspect, attach):
         if incomplete:
             coverage_notice = pages if pages.startswith("Missing") else "The statement transaction count is incomplete."
             gaps = (coverage_notice, *(message for message in gaps if message != coverage_notice))
-        rows.append((code, "Needs attention" if gaps else counts))
+        rows.append((code, "Acknowledged" if account_issues and all(i.id in acknowledged for i in account_issues)
+                     else "Needs review" if gaps else counts))
         can_replace = can_attach and (incomplete or any(i.code in STATEMENT_SOURCE_GAPS for i in account_issues))
         summary = counts if pages in gaps else f"{counts}\n{pages}"
         records.append(Record(code, f"Bank account {code}", (statement.source,) if statement else (),
                               summary, "Attach complete statement…" if can_replace else "",
-                              facts, gaps, review_action="Review reconciliation…" if gaps and not can_replace else ""))
+                              facts, gaps, review_action="Review reconciliation…" if gaps and not can_replace else "",
+                              findings=account_issues))
     add("Bank", ("Account", "Statement transactions"), rows, records,
         empty="No bank statement coverage is available for this revision.")
 
@@ -191,7 +208,8 @@ def review_tabs(snapshot, coordinator, inspect, attach):
         review_action = ""
         if invoice_issues and not source_gaps:
             review_action = "Review payment…" if any(i.code in PAYMENT_ISSUES for i in invoice_issues) else "Review discrepancy…"
-        rows.append((title, "Needs review" if gaps else claim_cells(row.printed_gross)[1]))
+        rows.append((title, "Acknowledged" if invoice_issues and all(i.id in acknowledged for i in invoice_issues)
+                     else "Needs review" if gaps else claim_cells(row.printed_gross)[1]))
         facts = (
             ("Printed total", row.printed_gross), ("Printed subtotal", row.printed_subtotal),
             ("Calculated subtotal", row.calculated_subtotal),
@@ -201,7 +219,7 @@ def review_tabs(snapshot, coordinator, inspect, attach):
         )
         refs = row.refs + tuple(ref for _, claim in facts if claim for ref in claim.refs)
         records.append(Record(row.id, title, refs, attachment="Attach invoice…" if can_attach and source_gaps else "",
-                              facts=facts, issues=gaps, review_action=review_action))
+                              facts=facts, issues=gaps, review_action=review_action, findings=invoice_issues))
     add("Invoices", ("Vendor and invoice", "Review status"), rows, records,
         empty="No invoice records were reported for this revision.")
 
@@ -210,9 +228,11 @@ def review_tabs(snapshot, coordinator, inspect, attach):
     for comparison in snapshot.contract_comparisons:
         version = versions.get(comparison.version_id)
         keys = (comparison.version_id, version.agreement_id if version else None)
-        gaps = tuple(issue.message for issue in related(*keys))
+        contract_issues = related(*keys)
+        gaps = tuple(issue.message for issue in contract_issues)
         rows.append((comparison.vendor, money(comparison.rate_cents),
-                     "Needs review" if gaps else claim_cells(comparison.variance)[1]))
+                     "Acknowledged" if contract_issues and all(i.id in acknowledged for i in contract_issues)
+                     else "Needs review" if gaps else claim_cells(comparison.variance)[1]))
         detail = f"Approved rate before HST  {money(comparison.rate_cents)}"
         if version:
             detail += f"\nEffective {version.effective_date:%Y-%m-%d}"
@@ -223,7 +243,8 @@ def review_tabs(snapshot, coordinator, inspect, attach):
         refs = comparison.refs + tuple(v.source for v in versions.values()
                                        if version and v.agreement_id == version.agreement_id)
         records.append(Record(comparison.version_id, comparison.vendor, refs, detail,
-                              "Attach contract evidence…" if can_attach and gaps else "", facts, gaps))
+                              "Attach contract evidence…" if can_attach and gaps else "", facts, gaps,
+                              findings=contract_issues))
     add("Contracts", ("Vendor", "Approved rate", "Review status"), rows, records, (1,),
         empty="No contract comparisons were reported for this revision.")
     return tabs
@@ -333,6 +354,13 @@ class RecordList(QWidget):
         self.refresh_inspector()
         QTimer.singleShot(0, self.grid, self.grid.setFocus)
 
+    def skip_current(self):
+        if self.compact_record:
+            self.back_to_records()
+        else:
+            self.grid.clearSelection()
+            self.grid.setFocus()
+
     def has_primary_action(self):
         if self.inspector is None or self.selected < 0:
             return False
@@ -393,7 +421,8 @@ class RecordList(QWidget):
                 record = self.records[self.selected]
                 self.inspector = RecordInspector(self.coordinator, self.snapshot, record,
                                                  self.review_current, self.attach,
-                                                 back=self.back_to_records if detail else None, parent=self)
+                                                 back=self.back_to_records if detail else None,
+                                                 skip=self.skip_current, parent=self)
             self.inspector_key = target
             self.split.addWidget(self.inspector, 7)
         self.inspector_changed.emit()
@@ -455,6 +484,8 @@ def amounts_panel(values, *, titled=True):
     index = 0
     for name, claim in values:
         value, verification = claim_cells(claim)
+        if claim is not None and claim.value is None:
+            verification = claim.status.capitalize()
         caption = label(name)
         amount = label(value)
         amount.setWordWrap(False)
@@ -477,7 +508,7 @@ def amounts_panel(values, *, titled=True):
 
 
 class RecordInspector(QWidget):
-    def __init__(self, coordinator, snapshot, record, review: Callable, attach, *, back=None, parent=None):
+    def __init__(self, coordinator, snapshot, record, review: Callable, attach, *, back=None, skip=None, parent=None):
         super().__init__(parent)
         self.coordinator = coordinator
         layout = QVBoxLayout(self)
@@ -497,7 +528,8 @@ class RecordInspector(QWidget):
         layout.addWidget(header)
         notice = status_label()
         notice.setWordWrap(bool(record.issues))
-        status(notice, record.issues[0] if record.issues else "No exceptions for this record",
+        status(notice, (record.issues[0] if record.issues else "No exceptions for this record")
+               if not record.findings else "",
                "warning" if record.issues else "")
         context = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.context = context
@@ -507,10 +539,18 @@ class RecordInspector(QWidget):
             self.record_action = button(record.attachment, lambda: attach(record), primary=True)
         elif record.review_action:
             self.record_action = button(record.review_action, review, primary=True)
-        if self.record_action:
+        if self.record_action and not record.findings:
             context.addWidget(self.record_action)
         context.addStretch()
         header_layout.addLayout(context)
+        acknowledged = acknowledged_ids(snapshot)
+        if record.issues and skip:
+            header_layout.addWidget(button("Skip for now", skip, quiet=True), alignment=Qt.AlignmentFlag.AlignLeft)
+            header_layout.addWidget(label("You can export a draft now and return to this item before finalizing.",
+                                          muted=True))
+        if record.issues and not record.findings:
+            header_layout.addWidget(label("This coverage gap has no individual acknowledgment available.",
+                                          muted=True))
         if record.detail:
             header_layout.addWidget(label(record.detail, muted=True))
 
@@ -532,6 +572,25 @@ class RecordInspector(QWidget):
         root = QVBoxLayout(body)
         root.setContentsMargins(GAP, GAP, GAP, GAP)
         layout.addWidget(scrolled(body), 1)
+        action_placed = False
+        for finding in record.findings:
+            finding_row = QHBoxLayout()
+            finding_row.addWidget(label(finding_text(snapshot, finding)), 1)
+            if self.record_action and not action_placed and (not record.attachment
+                    or finding.code in INVOICE_SOURCE_GAPS
+                    or len(record.findings) == 1):
+                finding_row.addWidget(self.record_action)
+                action_placed = True
+            if finding.id in acknowledged:
+                finding_row.addWidget(badge("Acknowledged"))
+            elif snapshot.state == DRAFT:
+                finding_row.addWidget(button("Acknowledge gap…",
+                    lambda _checked=False, item=finding: self.acknowledge(snapshot, item)))
+            root.addLayout(finding_row)
+        if self.record_action and record.findings and not action_placed:
+            root.addWidget(self.record_action, alignment=Qt.AlignmentFlag.AlignLeft)
+        if record.findings:
+            root.addWidget(rule())
         content = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         content.setSpacing(GAP)
         self.comparison = content
@@ -580,6 +639,11 @@ class RecordInspector(QWidget):
         if not record.review_action:
             actions.addWidget(button("Open record details…", review))
         layout.addLayout(actions)
+
+    def acknowledge(self, snapshot, finding):
+        decision = acknowledgement_dialog(self, finding)
+        if decision:
+            self.window().save_acknowledgement(snapshot, decision)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -687,6 +751,33 @@ def choose_evidence(parent, snapshot):
     return file if confirm(parent, "Apply new evidence", message, "Apply evidence") else None
 
 
+def acknowledgement_dialog(parent, finding):
+    dialog = QDialog(parent)
+    layout = dialog_layout(dialog, "Acknowledge gap", INVOICE_NOTICES.get(finding.code, finding.message))
+    form = QFormLayout()
+    reviewer = QLineEdit()
+    reason = QLineEdit()
+    form.addRow("&Reviewer", reviewer)
+    form.addRow("Why is the evidence unavailable?", reason)
+    layout.addLayout(form)
+    controls = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+    apply = button("Acknowledge gap", dialog.accept, primary=True)
+    apply.setEnabled(False)
+    controls.addButton(apply, QDialogButtonBox.ButtonRole.AcceptRole)
+    controls.rejected.connect(dialog.reject)
+    layout.addWidget(controls)
+
+    def validate():
+        apply.setEnabled(bool(reviewer.text().strip() and reason.text().strip()))
+
+    reviewer.textChanged.connect(validate)
+    reason.textChanged.connect(validate)
+    if dialog.exec():
+        return Decision(finding.id, "acknowledge", reviewer.text().strip(), datetime.now(UTC),
+                        reason.text().strip(), finding.refs)
+    return None
+
+
 class FinalizeDialog(QDialog):
     def __init__(self, snapshot, parent):
         super().__init__(parent)
@@ -705,14 +796,16 @@ class FinalizeDialog(QDialog):
             for issue in snapshot.exceptions:
                 row = QHBoxLayout()
                 check = QCheckBox()
-                check.setAccessibleName(f"Acknowledge {issue.message}")
+                check.setAccessibleName(f"Acknowledge {finding_text(snapshot, issue)}")
                 check.setChecked(issue.id in acknowledged)
                 check.toggled.connect(self.update_action)
                 row.addWidget(check, alignment=Qt.AlignmentFlag.AlignTop)
-                description = label(issue.message)
+                description = label(finding_text(snapshot, issue))
                 description.setBuddy(check)
                 entry = QVBoxLayout()
                 entry.addWidget(description)
+                if finding_text(snapshot, issue) != issue.message:
+                    entry.addWidget(Details(f"Finding ID\n{issue.id}\n\n{issue.message}"))
                 if issue.id in acknowledged:
                     entry.addWidget(label("Already acknowledged", muted=True))
                 row.addLayout(entry, 1)
@@ -810,9 +903,9 @@ class RecordDialog(QDialog):
         controls = QGridLayout()
         actions = []
         if reviewable and snapshot.state == DRAFT:
-            if any(issue.id == key for issue in snapshot.exceptions):
-                actions.append(button("Acknowledge gap…",
-                                      lambda: self.decide("acknowledge", "Acknowledge gap")))
+            finding = next((issue for issue in snapshot.exceptions if issue.id == key), None)
+            if finding and finding.id not in acknowledged_ids(snapshot):
+                actions.append(button("Acknowledge gap…", lambda: self.acknowledge_finding(finding)))
             if self.refs:
                 actions.append(button("Record review…",
                                       lambda: self.decide("review", "Record review")))
@@ -823,10 +916,18 @@ class RecordDialog(QDialog):
             controls.addWidget(action, index // 2, index % 2)
         bottom = (len(actions) + 1) // 2
         controls.addWidget(button("Close", self.reject), bottom, 0)
+        if any(issue.id == key for issue in snapshot.exceptions):
+            controls.addWidget(button("Skip for now", self.reject, quiet=True), bottom + 1, 0)
         if reviewable and attachment:
             controls.addWidget(button(attachment, self.attach, primary=True), bottom, 1)
         layout.addLayout(controls)
         self.resize(min(760, parent.width() - 24) if parent else 760, 580)
+
+    def acknowledge_finding(self, finding):
+        decision = acknowledgement_dialog(self, finding)
+        if decision:
+            self.operation = ("record_decision", decision)
+            self.accept()
 
     def add_notes(self, layout):
         load = getattr(self.coordinator, "draft_note", None)

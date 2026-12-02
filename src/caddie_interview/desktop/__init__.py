@@ -50,7 +50,7 @@ class CloseWindow(QMainWindow):
         shell.setSpacing(0)
         sidebar = QWidget(objectName="sidebar")
         self.sidebar = sidebar
-        self.rail_width = max(184, self.fontMetrics().horizontalAdvance("Review and export") + 78)
+        self.rail_width = max(210, self.fontMetrics().horizontalAdvance("Review exceptions") + 100)
         side = QVBoxLayout(sidebar)
         self.side = side
         side.setContentsMargins(GAP, INSET, GAP, GAP)
@@ -350,6 +350,11 @@ class CloseWindow(QMainWindow):
             self.start_job("Apply supporting evidence",
                            lambda: self.mutate(snapshot, "attach_evidence", record.attachment_target or record.key, file),
                            lambda result: self.show_review_saved(result, "Evidence applied. Checks rerun."))
+
+    def save_acknowledgement(self, snapshot, decision):
+        self.start_job("Save acknowledgment",
+                       lambda: self.mutate(snapshot, "record_decision", decision),
+                       lambda result: self.show_review_saved(result, "Acknowledgment saved."))
 
     def show_review_saved(self, snapshot, text, step=1):
         self.show_snapshot(snapshot, step=step)

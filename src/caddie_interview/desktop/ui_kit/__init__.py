@@ -51,21 +51,19 @@ QFrame#rule { background: $divider; border: none; }
 QScrollArea { border: none; background: transparent; }
 QLabel#sourcePreview { background: $canvas; border: 1px solid $divider; border-radius: ${control_radius}px; }
 QLabel[muted="true"] { color: $muted; }
-QLabel[tone="error"] { color: $error; }
-QLabel[tone="saved"] { color: $saved; }
-QLabel[tone="warning"] { color: $warning; }
+QLabel[tone="error"] { color: $ink; }
+QLabel[tone="saved"] { color: $ink; }
+QLabel[tone="warning"] { color: $ink; }
 QLabel[tone="working"] { color: $working; }
 QLabel[badge="true"] { color: $muted; }
-QLabel[badge="true"][tone="warning"] { color: $warning; }
-QLabel[badge="true"][tone="saved"] { color: $saved; }
-QLabel[badge="true"][tone="error"] { color: $error; }
-QLabel[badge="true"][tone="working"] { color: $working; }
+QLabel[badge="true"][tone="warning"], QLabel[badge="true"][tone="saved"],
+QLabel[badge="true"][tone="error"], QLabel[badge="true"][tone="working"] { color: $ink; }
 QPushButton, QLineEdit, QPlainTextEdit, QComboBox, QTableWidget, QListWidget {
     background: $surface; border: 2px solid transparent;
     border-radius: ${control_radius}px; selection-background-color: $selection; selection-color: $ink;
 }
 QPushButton, QLineEdit, QPlainTextEdit, QComboBox, QListWidget { border-color: $border; }
-QPushButton { padding: 7px 14px; }
+QPushButton { padding: 7px 14px; min-height: 20px; border-bottom: 3px solid $border; }
 QPushButton[quiet="true"] { background: transparent; border-color: transparent; padding-left: 6px; padding-right: 6px; }
 QPushButton[quiet="true"]:hover, QPushButton:hover { background: $quiet_hover; }
 QPushButton:pressed { background: $selection; }
@@ -75,7 +73,10 @@ QPushButton[nav="true"] { text-align: left; background: transparent; border-colo
 QPushButton[nav="true"]:hover { background: $quiet_hover; }
 QPushButton[nav="true"]:checked { background: $selection; border-color: transparent; color: $accent; }
 QPushButton[nav="true"]:disabled { color: $muted; background: transparent; border-color: transparent; }
-QPushButton[primary="true"] { background: $accent; color: $surface; border-color: $accent; }
+QPushButton[primary="true"] {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2b518b, stop:1 $accent);
+    color: $surface; border: 2px solid $accent; border-bottom: 3px solid $pressed;
+}
 QPushButton[primary="true"]:hover { background: $hover; }
 QPushButton[primary="true"]:pressed { background: $pressed; }
 QPushButton:disabled, QPushButton[primary="true"]:disabled {
@@ -190,7 +191,7 @@ class StatusLabel(QLabel):
     def paintEvent(self, event):
         super().paintEvent(event)
         tone = self.property("tone")
-        if not self.text() or tone not in TONE_INK:
+        if not self.text() or tone not in TONE_INK or tone == "warning":
             return
         painter = QPainter(self)
         text_height = self.heightForWidth(self.width())
@@ -261,7 +262,7 @@ def status(widget, text, tone=""):
     widget.setText(text)
     widget.setProperty("tone", tone)
     if isinstance(widget, StatusLabel):
-        widget.setContentsMargins(22 if text and tone in TONE_INK else 0, 0, 0, 0)
+        widget.setContentsMargins(22 if text and tone in TONE_INK and tone != "warning" else 0, 0, 0, 0)
     refresh_style(widget)
     if text and changed and widget.isVisible():
         QAccessible.updateAccessibility(QAccessibleAnnouncementEvent(widget, text))
@@ -284,9 +285,10 @@ class BadgeLabel(QLabel):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(TONE_FILL.get(self.property("tone"), QUIET_HOVER)))
-        painter.drawRoundedRect(QRectF(self.rect()), self.height() / 2, self.height() / 2)
+        tone = self.property("tone")
+        painter.setPen(QPen(QColor(TONE_INK.get(tone, BORDER)), 0.7))
+        painter.setBrush(QColor(TONE_FILL.get(tone, QUIET_HOVER)))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), self.height() / 2, self.height() / 2)
         painter.end()
         super().paintEvent(event)
 
@@ -428,7 +430,7 @@ class TableBadgeDelegate(QStyledItemDelegate):
         painter.setBrush(QColor(TONE_FILL.get(tone, QUIET_HOVER)))
         painter.drawRoundedRect(pill, height / 2, height / 2)
         painter.setFont(base.font)
-        painter.setPen(QColor(TONE_INK.get(tone, MUTED)))
+        painter.setPen(QColor(INK))
         painter.drawText(pill, Qt.AlignmentFlag.AlignCenter,
                          base.fontMetrics.elidedText(text, Qt.TextElideMode.ElideRight, max(1, width - 12)))
         painter.restore()

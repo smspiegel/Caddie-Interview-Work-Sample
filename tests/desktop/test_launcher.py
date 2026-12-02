@@ -47,3 +47,14 @@ def test_frozen_launcher_prefers_bundled_pdf_and_ocr_tools(tmp_path, monkeypatch
     assert tools == runtime / "ocr"
     assert os.environ["PATH"].split(os.pathsep)[0] == str(tools)
     assert os.environ["TESSDATA_PREFIX"] == str(tools / "tessdata")
+
+
+def test_launcher_month_buttons_cross_year_boundary(qt):
+    from PySide6.QtCore import QDate
+
+    dialog = LaunchDialog()
+    dialog.period.setDate(QDate(2026, 12, 31))
+    dialog.next_month.click()
+    assert dialog.period.date() == QDate(2027, 1, 1)
+    dialog.previous_month.click()
+    assert dialog.period.date() == QDate(2026, 12, 1)

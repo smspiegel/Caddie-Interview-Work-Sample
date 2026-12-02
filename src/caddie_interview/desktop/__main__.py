@@ -10,13 +10,13 @@ from tempfile import TemporaryDirectory
 from zipfile import is_zipfile
 
 from PySide6.QtCore import QDate
-from PySide6.QtWidgets import QApplication, QDateEdit, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit, QMessageBox
+from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QDateEdit, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit, QMessageBox
 
 from ..contracts import Scope
 from ..coordinator import Coordinator
 from ..workspace import Workspace
 from . import CloseWindow
-from .ui_kit import apply_theme, button, dialog_layout, label
+from .ui_kit import SPACE, apply_theme, button, dialog_layout, label
 
 
 def configure_bundled_tools():
@@ -65,9 +65,21 @@ class LaunchDialog(QDialog):
         self.period = QDateEdit(QDate.currentDate())
         self.period.setDisplayFormat("yyyy-MM")
         self.period.setAccessibleName("Close month")
+        self.period.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.previous_month = button("", lambda: self.move_month(-1), icon_name="chevron-left")
+        self.next_month = button("", lambda: self.move_month(1), icon_name="chevron-right")
+        for control, name in ((self.previous_month, "Previous month"), (self.next_month, "Next month")):
+            control.setAccessibleName(name)
+            control.setToolTip(name)
+        month_row = QHBoxLayout()
+        month_row.setSpacing(SPACE)
+        month_row.addWidget(self.period)
+        month_row.addWidget(self.previous_month)
+        month_row.addWidget(self.next_month)
+        month_row.addStretch()
         form = QFormLayout()
         form.addRow("Clinic ID", self.clinic)
-        form.addRow("Close month", self.period)
+        form.addRow("Close month", month_row)
         layout.addLayout(form)
 
         layout.addWidget(label("Workspace", strong=True))
@@ -88,6 +100,10 @@ class LaunchDialog(QDialog):
         self.clinic.textChanged.connect(self.update_action)
         self.update_action()
         self.resize(540, self.sizeHint().height())
+
+    def move_month(self, offset):
+        date = self.period.date()
+        self.period.setDate(QDate(date.year(), date.month(), 1).addMonths(offset))
 
     def update_action(self):
         self.open_close.setEnabled(self.path is not None and bool(self.clinic.text().strip()))

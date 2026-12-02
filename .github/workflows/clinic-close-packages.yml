@@ -1,0 +1,73 @@
+name: Build Clinic Close desktop packages
+
+on:
+  push:
+    branches: [build/clinic-close-packages]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x86_64
+            runner: windows-2025
+          - platform: linux-x86_64
+            runner: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.python-version
+            /README.md
+            /pyproject.toml
+            /uv.lock
+            /packaging/
+            /src/
+
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+
+      - name: Install Linux Qt runtime dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libegl1 libgl1 libxcb-cursor0 libxkbcommon-x11-0
+
+      - name: Install PDF and OCR tools
+        uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-name: clinic-ocr
+          init-shell: none
+          create-args: >-
+            --override-channels
+            -c conda-forge
+            poppler
+            tesseract
+
+      - name: Install the locked desktop environment
+        run: |
+          uv sync --locked --extra desktop --no-dev
+          uv pip install pyinstaller==6.22.3
+
+      - name: Build and smoke-test the native package
+        run: micromamba run -n clinic-ocr uv run --no-sync python packaging/build.py --output artifacts
+
+      - name: Upload the package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: clinic-close-${{ matrix.platform }}
+          path: |
+            artifacts/*.zip
+            artifacts/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7

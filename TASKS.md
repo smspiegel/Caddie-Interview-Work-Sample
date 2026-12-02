@@ -22,11 +22,12 @@
 
 ## In progress
 
-- Build and smoke-test the Windows 11 x64 and Linux x86-64 standalone archives on GitHub Actions.
-
 ## Blocked
 
 ## Done
+
+- Build and smoke-test the Windows 11 x64 and Linux x86-64 archives and publish the standalone downloads.
+- Fix the launcher's close-month field contrast and month navigation.
 
 - Compare the finalized September QA workbook with the independent manual close. Record the spend basis, bank extraction and matching differences, and payment evidence assumptions in [ASSUMPTIONS.md](ASSUMPTIONS.md).
 

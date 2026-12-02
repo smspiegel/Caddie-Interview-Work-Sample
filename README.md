@@ -5,10 +5,12 @@ Clinic Close is a local desktop app for reviewing a veterinary clinic’s month-
 ## Download
 
 - [macOS · Apple Silicon](https://github.com/smspiegel/Caddie-Interview-Work-Sample/releases/download/v0.1.0/Clinic-Close-macos-arm64.zip)
-- [Windows 11 · 64-bit](https://github.com/smspiegel/Caddie-Interview-Work-Sample/releases/download/v0.1.0/Clinic-Close-windows-x64.zip)
+- [Windows 11 · x64](https://github.com/smspiegel/Caddie-Interview-Work-Sample/releases/download/v0.1.0/Clinic-Close-windows-x64.zip)
 - [Linux · x86-64](https://github.com/smspiegel/Caddie-Interview-Work-Sample/releases/download/v0.1.0/Clinic-Close-linux-x86_64.tar.gz)
 
-Extract the entire archive, then open Clinic Close. On Windows and Linux, keep the extracted files together.
+Extract the full archive. Open **Clinic Close.app** on macOS, **Clinic Close.exe** on Windows, or **Clinic Close** from the extracted folder on Linux. Keep the extracted files together on Windows and Linux.
+
+To try the sample, create a workspace, use clinic ID `lakeshore` and close month `2026-09`, then choose the `September_2026_Lakeshore` folder on Documents and run checks.
 
 All names, organizations, accounts, and addresses in the sample packet are fictional and were created for a hiring exercise.
 

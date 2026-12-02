@@ -128,6 +128,13 @@ def package(destination, packet=None):
         if mac:
             command.extend(("--target-architecture", "arm64", "--osx-bundle-identifier", "org.clinicclose.desktop"))
         build_env = {**os.environ, "PYINSTALLER_CONFIG_DIR": str(work / "pyinstaller-config")}
+        if windows and (conda_prefix := os.environ.get("CONDA_PREFIX")):
+            # Keep Conda's MSVC runtime out of Qt's build-time DLL discovery.
+            prefix = Path(conda_prefix).resolve()
+            build_env["PATH"] = os.pathsep.join(
+                entry for entry in os.environ["PATH"].split(os.pathsep)
+                if entry and not Path(entry).resolve().is_relative_to(prefix)
+            )
         run(*command, ROOT / "packaging" / "entry.py", env=build_env)
 
         app = dist / ("Clinic Close.app" if mac else "Clinic Close")

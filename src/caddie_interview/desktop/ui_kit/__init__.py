@@ -94,7 +94,7 @@ QLabel[badge="true"] { color: $muted; }
 QLabel[badge="true"][tone="acknowledged"], QLabel[badge="true"][tone="skipped"] { color: $accent; }
 QLabel[badge="true"][tone="warning"], QLabel[badge="true"][tone="saved"],
 QLabel[badge="true"][tone="error"], QLabel[badge="true"][tone="working"] { color: $ink; }
-QPushButton, QLineEdit, QComboBox {
+QPushButton, QLineEdit, QDateEdit, QComboBox {
     background: $surface; border: 2px solid transparent;
     border-radius: ${control_radius}px; selection-background-color: $selection; selection-color: $ink;
 }
@@ -128,8 +128,9 @@ QPushButton[workflowStep="true"]:disabled { background: transparent; color: $mut
 QPushButton:focus { text-decoration: underline; }
 QProgressBar { background: $quiet_hover; border: 1px solid $border; border-radius: 3px; min-height: 6px; max-height: 6px; }
 QProgressBar::chunk { background: $accent; border-radius: 2px; }
-QLineEdit, QPlainTextEdit, QComboBox { padding: 5px 8px; }
+QLineEdit, QDateEdit, QPlainTextEdit, QComboBox { padding: 5px 8px; }
 QLineEdit { placeholder-text-color: $muted; }
+QDateEdit QLineEdit { background: transparent; border: none; padding: 0; }
 QComboBox::drop-down { width: 24px; border: 0; }
 QComboBox::down-arrow { image: none; }
 QComboBox:hover { background: $quiet_hover; }
@@ -149,7 +150,8 @@ QTabWidget::tab-bar { alignment: left; }
 QTabBar::tab { background: transparent; padding: 6px 14px; border: 2px solid transparent; border-radius: ${control_radius}px; }
 QTabBar::tab:hover { background: $quiet_hover; }
 QTabBar::tab:selected { background: $selection; color: $accent; }
-QLineEdit:focus, QComboBox:focus, QTabBar::tab:focus, QCheckBox:focus { border: 2px solid $focus; }
+QLineEdit:focus, QDateEdit:focus, QComboBox:focus, QTabBar::tab:focus, QCheckBox:focus { border: 2px solid $focus; }
+QDateEdit QLineEdit:focus { border: none; }
 QPlainTextEdit:focus { background: $quiet_hover; }
 QTableWidget:focus, QListWidget:focus { selection-background-color: #BCD3F3; }
 QCheckBox { border: 2px solid transparent; }

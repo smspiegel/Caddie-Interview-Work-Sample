@@ -15,7 +15,7 @@ from tests.fixtures import SCOPE, invoice, revision, source
 
 
 EVIDENCE = source()
-ISSUE = ExceptionItem("issue:1", "invoice:1", "obscured",
+ISSUE = ExceptionItem("issue:1", "invoice:1", "invoice-total-obscured",
                       "Printed invoice total is obscured", (SourceRef(EVIDENCE.id, "page 1"),))
 
 
@@ -101,7 +101,7 @@ def test_draft_export_uses_reviewed_revision_even_after_latest_changes(qt, tmp_p
     wait_until(lambda: window.primary.text() == "Continue to export")
     window.primary.click()
     window.primary.click()  # Export draft
-    wait_until(lambda: "close.pdf" in window.status.text())
+    wait_until(lambda: "export saved" in window.status.text())
     assert coordinator.calls == [("export", SCOPE, "revision:1", tmp_path)]
     assert "Draft" in window.status.text()
     window.close()
@@ -138,7 +138,7 @@ def test_finalize_requires_explicit_disclosure_and_exports_locked_revision(qt, t
     assert coordinator.calls == [("finalize", SCOPE, "Dana", (ISSUE.id,))]
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))
     window.primary.click()
-    wait_until(lambda: "close.pdf" in window.status.text())
+    wait_until(lambda: "export saved" in window.status.text())
     assert coordinator.calls[-1] == ("export", SCOPE, "locked", tmp_path)
     window.close()
 

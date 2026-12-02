@@ -211,10 +211,15 @@ def test_checks_failure_keeps_folder_and_can_retry(qt, tmp_path, monkeypatch):
     assert str(tmp_path) in texts(window.pages.currentWidget())
     assert window.primary.text() == "Run checks" and window.primary.isEnabled()
     coordinator.snapshot, _ = october_close()
-    window.primary.click()
+    retry = window.findChild(QPushButton, "retryFailedAction")
+    assert retry.isVisible() and retry.parentWidget() is window.status.parentWidget()
+    assert not window.primary.isVisible()
+    assert window.status.width() >= window.status.fontMetrics().horizontalAdvance("Run checks failed.")
+    retry.click()
     wait_until(lambda: window.job is None)
     assert window.primary.text() == "Review exceptions"
-    assert window.status.property("tone") != "error"
+    assert window.status.property("tone") == "saved"
+    assert not retry.isVisible()
     assert attempts == [tmp_path, tmp_path]
     window.close()
 
@@ -270,3 +275,82 @@ def test_typography_roles_match_across_desktop_pages(qt, point_size):
     finally:
         window.close()
         qt.setFont(original)
+
+
+def test_offline_demo_resolves_real_hedvig_glyphs_and_keeps_native_fallback(qt, monkeypatch):
+    from PySide6.QtGui import QFontInfo, QRawFont
+
+    from caddie_interview.desktop import CloseWindow
+    from caddie_interview.desktop import ui_kit
+
+    window = CloseWindow(FixtureCoordinator(), OCTOBER)
+    window.ensurePolished()
+    for item in (window.heading, window.primary, window.breadcrumb):
+        assert QFontInfo(item.font()).family() == "Hedvig Letters Sans"
+        assert QRawFont.fromFont(item.font()).familyName() == "Hedvig Letters Sans"
+    window.close()
+    monkeypatch.setattr(ui_kit, "hedvig_available", lambda: False)
+    assert ui_kit.base_font().family() == qt.font().family()
+
+
+def test_invoice_discrepancy_offers_payment_review_and_shows_calculated_gross(qt):
+    from caddie_interview.desktop import CloseWindow
+
+    coordinator = FixtureCoordinator()
+    snapshot, _ = october_close()
+    invoice = snapshot.register[0]
+    calculated = Claim("oct-calculated-gross", 19267, "unverified", invoice.refs,
+                       "Calculated from available invoice evidence")
+    reason = "Payment differs from the booked total"
+    coordinator.snapshot = replace(
+        snapshot, register=(replace(invoice, calculated_gross=calculated), *snapshot.register[1:]),
+        exceptions=(ExceptionItem("pay-gap", invoice.id, "payment-vs-booked", reason, invoice.refs),),
+    )
+    window = CloseWindow(coordinator, OCTOBER)
+    window.resize(1280, 800)
+    window.show()
+    window.primary.click()
+    wait_until(lambda: window.job is None)
+    tabs = window.pages.currentWidget()
+    tabs.setCurrentIndex(2)
+    page = tabs.currentWidget()
+    page.findChild(QTableWidget).setCurrentCell(0, 0)
+    qt.processEvents()
+    content = texts(page)
+    assert "Calculated gross" in content and "$192.67" in content
+    state = next(label for label in page.findChildren(QLabel)
+                 if label.accessibleName() == "Calculated gross evidence status")
+    assert state.text() == "Unverified"
+    actions = [button.text() for button in page.findChildren(QPushButton) if button.isVisible()]
+    assert "Review payment…" in actions
+    assert "Attach invoice…" not in actions
+    window.close()
+
+
+def test_complete_statement_with_reconciliation_gap_offers_review(qt):
+    from caddie_interview.desktop import CloseWindow
+
+    coordinator = FixtureCoordinator()
+    snapshot, _ = october_close()
+    bank = snapshot.reconciliation
+    statement = replace(bank.statements[0], observed_pages=(1, 2, 3))
+    coverage = replace(bank.coverage[0], observed_row_count=12, missing_pages=())
+    issue = ExceptionItem("bank-variance", statement.source.source_id, "balance_arithmetic",
+                          "Opening and closing balances do not reconcile.", (statement.source,))
+    coordinator.snapshot = replace(snapshot, reconciliation=replace(bank, coverage=(coverage,), statements=(statement,)),
+                                   exceptions=(issue,), decisions=())
+    window = CloseWindow(coordinator, OCTOBER)
+    window.resize(1280, 800)
+    window.show()
+    window.primary.click()
+    wait_until(lambda: window.job is None)
+    tabs = window.pages.currentWidget()
+    tabs.setCurrentIndex(1)
+    page = tabs.currentWidget()
+    page.findChild(QTableWidget).setCurrentCell(0, 0)
+    qt.processEvents()
+    actions = [button.text() for button in page.findChildren(QPushButton) if button.isVisible()]
+    assert issue.message in texts(page)
+    assert "Review reconciliation…" in actions
+    assert "Attach complete statement…" not in actions
+    window.close()

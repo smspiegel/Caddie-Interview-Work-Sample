@@ -1,7 +1,7 @@
 """Qt Widgets entry point for an offline month-end close."""
 
 from pathlib import Path
-from sqlite3 import Error as SQLiteError
+from sqlite3 import Error as SQLiteError, OperationalError
 
 from PySide6.QtCore import QThread, Qt, Slot
 from PySide6.QtWidgets import (
@@ -17,7 +17,7 @@ from ..contracts import DRAFT
 from .pages import DocumentsPage, ExportPage
 from .review import FinalizeDialog, RecordDialog, choose_evidence, review_counts, review_tabs
 from .settings import WorkspaceSettings
-from .ui_kit import apply_theme, button, confirm, heading, label, rule, status
+from .ui_kit import apply_theme, button, confirm, heading, label, rule, status, status_label
 
 
 class LocalJob(QThread):
@@ -46,6 +46,7 @@ class CloseWindow(QMainWindow):
         self.export_location = None
         self.export_result = None
         self.job = None
+        self.failed_job = None
         self.backup = None
         self.setWindowTitle("Clinic Close")
         self.resize(1280, 800)
@@ -96,11 +97,21 @@ class CloseWindow(QMainWindow):
         self.pages.addWidget(QWidget())
         self.pages.addWidget(QWidget())
         main.addWidget(self.pages, 1)
-        self.status = label()
+        self.feedback = QWidget()
+        self.feedback.setMaximumWidth(580)
+        feedback = QHBoxLayout(self.feedback)
+        feedback.setContentsMargins(0, 0, 0, 0)
+        self.status = status_label()
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.retry = button("Retry", self.retry_failed_action, primary=True)
+        self.retry.setObjectName("retryFailedAction")
+        self.retry.hide()
+        feedback.addWidget(self.status, 1)
+        feedback.addWidget(self.retry)
+        self.feedback.hide()
         main.addWidget(rule())
         self.footer = QHBoxLayout()
-        self.footer.addWidget(self.status, 1)
+        self.footer.addStretch()
         self.action_bar = QWidget()
         actions = QHBoxLayout(self.action_bar)
         actions.setContentsMargins(0, 0, 0, 0)
@@ -117,14 +128,14 @@ class CloseWindow(QMainWindow):
         try:
             self.snapshot = coordinator.workspace.latest(scope)
         except (ValueError, OSError, SQLiteError) as error:
-            status(self.status, f"The saved close could not be opened. {error}", "error")
+            self.show_feedback(f"The saved close could not be opened. {error}", "error")
         else:
             if self.snapshot:
                 self.show_snapshot(self.snapshot, step=0)
 
     def show_step(self, index):
         if index != self.pages.currentIndex() and not self.job:
-            status(self.status, "")
+            self.show_feedback("")
         self.pages.setCurrentIndex(index)
         for position, navigation in enumerate(self.navigation):
             navigation.setChecked(position == index)
@@ -152,8 +163,11 @@ class CloseWindow(QMainWindow):
             action = "Continue to export"
         elif index == 2:
             action = "Export draft…" if snapshot.state == DRAFT else "Export finalized close…"
+            if self.failed_job:
+                action = "Choose another destination…"
         self.primary.setText(action)
-        primary = index != 1 or not self.pages.currentWidget().currentWidget().has_primary_action()
+        self.primary.setVisible(not self.failed_job or index != 0)
+        primary = not self.failed_job and (index != 1 or not self.pages.currentWidget().currentWidget().has_primary_action())
         if primary != self.primary.property("primary"):
             self.primary.setProperty("primary", primary)
             self.primary.style().unpolish(self.primary)
@@ -173,6 +187,10 @@ class CloseWindow(QMainWindow):
         if layout.indexOf(self.action_bar) == -1:
             layout.addWidget(self.action_bar)
         self.action_bar.show()
+        feedback_layout = self.documents.feedback if index == 0 else self.footer
+        if feedback_layout.indexOf(self.feedback) == -1:
+            feedback_layout.insertWidget(0, self.feedback, 1)
+        self.feedback.setVisible(bool(self.status.text()))
         if snapshot:
             outstanding, acknowledged = review_counts(snapshot)
             self.sidebar_status.setText(f"{snapshot.state}\n{outstanding} outstanding\n{acknowledged} acknowledged"
@@ -207,13 +225,14 @@ class CloseWindow(QMainWindow):
         self.folder = None
         self.checked_packet_here = True
         self.show_snapshot(snapshot, step=0)
+        self.show_feedback("Checks finished. Revision saved.", "saved")
 
     def choose_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Choose the source folder", str(self.folder or ""))
         if folder:
             self.folder = Path(folder)
             self.show_step(0)
-            status(self.status, "Source folder selected. Run checks to review this packet.")
+            self.show_feedback("Source folder selected.")
 
     def show_snapshot(self, snapshot, step=1):
         previous_id = self.snapshot.revision_id if self.snapshot else None
@@ -243,7 +262,7 @@ class CloseWindow(QMainWindow):
             old.deleteLater()
             self.pages.insertWidget(index, page)
         self.show_step(step)
-        status(self.status, "")
+        self.show_feedback("")
 
     def open_review_section(self, index):
         self.show_step(1)
@@ -253,17 +272,27 @@ class CloseWindow(QMainWindow):
         snapshot = self.snapshot
         dialog = RecordDialog(self.coordinator, snapshot, record.key, record.title, record.refs,
                               self, detail=record.review_text(), attachment=record.attachment,
+                              attachment_target=record.attachment_target,
                               reviewable=reviewable)
         if dialog.exec() and dialog.operation:
             operation, *args = dialog.operation
+            text = "Evidence applied. Checks rerun." if operation == "attach_evidence" else (
+                "Acknowledgment saved." if args[0].action == "acknowledge" else "Review saved."
+            )
             self.start_job("Save record update",
-                           lambda: self.mutate(snapshot, operation, *args), self.show_snapshot)
+                           lambda: self.mutate(snapshot, operation, *args),
+                           lambda result: self.show_review_saved(result, text))
 
     def attach(self, record):
         snapshot = self.snapshot
         if file := choose_evidence(self, snapshot):
             self.start_job("Apply supporting evidence",
-                           lambda: self.mutate(snapshot, "attach_evidence", record.key, file), self.show_snapshot)
+                           lambda: self.mutate(snapshot, "attach_evidence", record.attachment_target or record.key, file),
+                           lambda result: self.show_review_saved(result, "Evidence applied. Checks rerun."))
+
+    def show_review_saved(self, snapshot, text, step=1):
+        self.show_snapshot(snapshot, step=step)
+        self.show_feedback(text, "saved")
 
     def mutate(self, snapshot, method, *args):
         if self.coordinator.review(snapshot.scope).revision_id != snapshot.revision_id:
@@ -278,7 +307,7 @@ class CloseWindow(QMainWindow):
             ids = tuple(issue.id for issue in snapshot.exceptions)
             self.start_job("Finalize reviewed revision",
                            lambda: self.mutate(snapshot, "finalize", reviewer, ids),
-                           lambda result: self.show_snapshot(result, step=2))
+                           lambda result: self.show_review_saved(result, f"{result.state}. Revision saved.", step=2))
 
     def export(self):
         snapshot = self.snapshot
@@ -291,12 +320,11 @@ class CloseWindow(QMainWindow):
 
             def complete(result):
                 if result.revision_id != snapshot.revision_id:
-                    status(self.status, "Export returned a different revision. Review the output before using it.", "error")
+                    self.show_feedback("Export returned a different revision. Review the output before using it.", "error")
                     return
                 self.export_result = result
                 self.export_page.show_exports(result)
-                status(self.status, f"{snapshot.state} export saved · {result.workbook.name} and {result.pdf.name}",
-                       "saved")
+                self.show_feedback(f"{snapshot.state} export saved.", "saved")
 
             self.start_job("Export workbook and PDF",
                            lambda: self.coordinator.export(snapshot.scope, snapshot.revision_id,
@@ -306,7 +334,7 @@ class CloseWindow(QMainWindow):
     def start_job(self, message, operation, on_success):
         job = LocalJob(message, operation, on_success, self)
         self.job = job
-        status(self.status, f"{message} in progress…")
+        self.show_feedback(f"{message} in progress…")
         self.update_controls()
         job.finished.connect(self.job_finished)
         job.start()
@@ -316,12 +344,25 @@ class CloseWindow(QMainWindow):
         job = self.job
         self.job = None
         self.update_controls()
-        self.primary.setFocus()
         if job.error is not None:
-            status(self.status, f"{job.message} failed. {job.error}", "error")
+            can_retry = isinstance(job.error, (OSError, OperationalError))
+            retry = (job.message, job.operation, job.on_success) if can_retry else None
+            self.show_feedback(f"{job.message} failed. {job.error}", "error", retry=retry)
         else:
             job.on_success(job.result)
+        (self.retry if self.failed_job else self.primary).setFocus()
         job.deleteLater()
+
+    def show_feedback(self, text, tone="", *, retry=None):
+        self.failed_job = retry
+        self.feedback.setVisible(bool(text))
+        self.retry.setVisible(retry is not None)
+        status(self.status, text, tone)
+        self.update_controls()
+
+    def retry_failed_action(self):
+        if self.failed_job:
+            self.start_job(*self.failed_job)
 
     def open_settings(self):
         dialog = WorkspaceSettings(self.coordinator, self.backup, self)

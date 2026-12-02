@@ -3,11 +3,12 @@
 from collections import Counter
 from pathlib import Path
 
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QHBoxLayout, QHeaderView, QVBoxLayout, QWidget
 
 from ..contracts import DRAFT
 from .review import Record, RecordList, claim_cells, coverage_text, review_counts
-from .ui_kit import button, heading, label, rule, scrolled, status, table
+from .ui_kit import button, heading, label, rule, scrolled, status, status_label, table
 
 
 class DocumentsPage(QWidget):
@@ -26,6 +27,9 @@ class DocumentsPage(QWidget):
         text.addWidget(self.caption)
         self.toolbar.addLayout(text, 1)
         layout.addLayout(self.toolbar)
+        self.feedback = QHBoxLayout()
+        self.feedback.addStretch()
+        layout.addLayout(self.feedback)
 
         self.files = QWidget()
         self.files_layout = QVBoxLayout(self.files)
@@ -33,7 +37,7 @@ class DocumentsPage(QWidget):
         self.files_layout.setSpacing(8)
         self.files_layout.addWidget(rule())
         self.files_layout.addWidget(heading("Source files"))
-        self.file_status = label()
+        self.file_status = status_label()
         self.files_layout.addWidget(self.file_status)
         self.grid = None
         layout.addWidget(self.files, 1)
@@ -86,6 +90,8 @@ class DocumentsPage(QWidget):
         self.grid = table("Source files from the reviewed revision", ("File", "Evidence"), rows)
         for row, ref in enumerate(snapshot.intake_refs):
             self.grid.item(row, 0).setToolTip(ref.locator)
+            if coverage.get(ref.source_id, ("", ""))[1].startswith("Missing"):
+                self.grid.item(row, 1).setForeground(QColor("#704914"))
         self.grid.setObjectName("packetFiles")
         self.grid.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.files_layout.addWidget(self.grid, 1)
@@ -121,10 +127,10 @@ class ExportPage(QWidget):
         review_layout.addWidget(heading("Evidence and sign-off"))
         review_layout.addWidget(label(f"Reviewed revision\n{self.revision}", muted=True))
         outstanding, acknowledged = review_counts(snapshot)
-        summary = label()
+        summary = status_label()
         status(summary, f"{outstanding} outstanding · {acknowledged} acknowledged"
                if outstanding or acknowledged else "No evidence exceptions",
-               "warning" if outstanding else "saved")
+               "warning" if outstanding else "")
         review_layout.addWidget(summary)
         if snapshot.state == DRAFT and snapshot.exceptions:
             message = "You can export a draft now. Finalization requires acknowledgment and will disclose every evidence exception."

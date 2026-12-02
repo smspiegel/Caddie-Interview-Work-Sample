@@ -4,6 +4,7 @@
 
 - Implement [06 Desktop](docs/handoffs/06-DESKTOP.md). The integration gate has passed.
 - Validate the GL reporting period and parse opening balances by account.
+- Fix Intake's GL opening-balance date for months other than September. The raw November smoke test preserved the amounts but saved September 1 dates.
 - Check statement page numbers, item counts, and totals before reconciling an account.
 - Add partial-statement reconciliation with aggregate corroboration and persistent evidence follow-up. Verify that Dana can finalize with disclosed exceptions and revise the report after new evidence arrives. See [REQ-05 and REQ-09](REQUIREMENTS.md).
 - Match bank activity to GL cash entries and report exceptions on both sides.
@@ -25,6 +26,7 @@
 
 ## Done
 
+- Smoke-test the Desktop launcher with a raw November Lakeshore packet through Run checks, review, and draft export.
 - Rerun both close gates and the full suite after Intake and Spend adopt the printed HST rate claim. Verify Atlas AAH-04970 and Clearwater CDL-06120 in the September workbook.
 - Add the optional printed HST rate claim to the [shared invoice contract](docs/handoffs/CONTRACTS.md), with HST cents kept separately.
 - Verify the September workbook, one-page PDF, and backup recovery, and check October's payable carry-forward, payment allocation, and revised evidence before releasing Desktop.

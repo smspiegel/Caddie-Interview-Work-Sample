@@ -31,7 +31,19 @@ from PySide6.QtWidgets import (
 )
 
 from ..contracts import DRAFT, Claim, Decision, SourceRef
-from .ui_kit import apply_theme, button, confirm, heading, label, rule, scrolled, status, table
+from .ui_kit import apply_theme, button, confirm, heading, label, rule, scrolled, status, status_label, table
+
+
+INVOICE_SOURCE_GAPS = {
+    "invoice-pending", "invoice-total-obscured", "invoice-unreadable", "invoice-unidentified", "ocr-unreliable",
+}
+PAYMENT_ISSUES = {"payment-vs-booked", "batch-unsupported"}
+STATEMENT_SOURCE_GAPS = {"statement_incomplete", "statement-unreadable", "invalid_period", "period_mismatch"}
+INVOICE_NOTICES = {
+    "invoice-total-obscured": "Printed invoice totals are obscured.",
+    "invoice-pending": "The invoice is missing.",
+    "ocr-unreliable": "Invoice amounts could not be read reliably.",
+}
 
 
 def money(cents):
@@ -86,6 +98,8 @@ class Record:
     attachment: str = ""
     facts: tuple[tuple[str, Claim[int] | None], ...] = ()
     issues: tuple[str, ...] = ()
+    review_action: str = ""
+    attachment_target: str | None = None
 
     def review_text(self):
         facts = []
@@ -104,6 +118,9 @@ def review_tabs(snapshot, coordinator, inspect, attach):
         row.id: f"{row.vendor} · {row.invoice_number}" if row.invoice_number else row.vendor
         for row in snapshot.register
     }
+    invoice_rows = {key: row for row in snapshot.register for key in (row.id, row.invoice_id)
+                    if key is not None}
+    can_attach = callable(getattr(coordinator, "attach_evidence", None))
     contract_names = {key: v.vendor for v in snapshot.contracts for key in (v.agreement_id, v.version_id)}
     statement_accounts = {s.source.source_id: s.account_code for s in snapshot.reconciliation.statements}
     account_codes = {c.account_code for c in snapshot.reconciliation.coverage}
@@ -117,19 +134,21 @@ def review_tabs(snapshot, coordinator, inspect, attach):
                                empty=empty, inline=inline, attach=attach), name)
 
     def related(*keys):
-        return tuple(issue.message for issue in issues if issue.subject_id in keys)
+        return tuple(issue for issue in issues if issue.subject_id in keys)
 
     def exception_record(issue):
-        name = invoice_names.get(issue.subject_id) or contract_names.get(issue.subject_id)
+        row = invoice_rows.get(issue.subject_id)
+        name = invoice_names[row.id] if row else contract_names.get(issue.subject_id)
         attachment = ""
-        if issue.subject_id in invoice_names or issue.code in {"invoice-unidentified", "invoice-unreadable"}:
-            attachment = "Attach invoice…"
-        elif issue.subject_id in contract_names or issue.code == "contract-unreadable":
-            attachment = "Attach contract evidence…"
-        elif issue.subject_id in account_codes or issue.subject_id in statement_accounts:
-            attachment = "Attach complete statement…"
+        if can_attach:
+            if issue.code in INVOICE_SOURCE_GAPS and (row or issue.code in {"invoice-unidentified", "invoice-unreadable"}):
+                attachment = "Attach invoice…"
+            elif issue.subject_id in contract_names or issue.code == "contract-unreadable":
+                attachment = "Attach contract evidence…"
+            elif issue.code in STATEMENT_SOURCE_GAPS and issue.subject_id in account_codes | statement_accounts.keys():
+                attachment = "Attach complete statement…"
         return Record(issue.id, f"{name}\n{issue.message}" if name else issue.message, issue.refs,
-                      attachment=attachment)
+                      attachment=attachment, attachment_target=row.id if row and row.id != issue.subject_id else None)
 
     exception_records = [exception_record(issue) for issue in issues]
     add("Exceptions", ("Exception", "Review status"),
@@ -146,30 +165,44 @@ def review_tabs(snapshot, coordinator, inspect, attach):
         rows.append((code, counts))
         facts = (("Opening balance", statement.opening_balance), ("Closing balance", statement.closing_balance)
                  ) if statement else ()
-        gaps = related(code, statement.source.source_id if statement else None)
-        if not gaps and coverage and coverage.missing_pages:
-            gaps = (pages,)
-        can_replace = bool(gaps)
+        account_issues = related(code, statement.source.source_id if statement else None)
+        incomplete = pages.startswith("Missing") or bool(
+            coverage and coverage.declared_row_count is not None
+            and coverage.observed_row_count < coverage.declared_row_count
+        )
+        gaps = tuple(issue.message for issue in account_issues)
+        if incomplete:
+            coverage_notice = pages if pages.startswith("Missing") else "The statement transaction count is incomplete."
+            gaps = (coverage_notice, *(message for message in gaps if message != coverage_notice))
+        can_replace = can_attach and (incomplete or any(i.code in STATEMENT_SOURCE_GAPS for i in account_issues))
         summary = counts if pages in gaps else f"{counts}\n{pages}"
         records.append(Record(code, f"Bank account {code}", (statement.source,) if statement else (),
                               summary, "Attach complete statement…" if can_replace else "",
-                              facts, gaps))
+                              facts, gaps, review_action="Review reconciliation…" if gaps and not can_replace else ""))
     add("Bank", ("Account", "Statement transactions"), rows, records,
         empty="No bank statement coverage is available for this revision.")
 
     rows, records = [], []
     for row in snapshot.register:
         title = invoice_names[row.id]
-        gaps = related(row.id, row.invoice_id)
+        invoice_issues = related(row.id, row.invoice_id)
+        source_gaps = tuple(issue for issue in invoice_issues if issue.code in INVOICE_SOURCE_GAPS)
+        gaps = tuple(INVOICE_NOTICES.get(issue.code, issue.message)
+                     for issue in (*source_gaps, *(i for i in invoice_issues if i not in source_gaps)))
+        review_action = ""
+        if invoice_issues and not source_gaps:
+            review_action = "Review payment…" if any(i.code in PAYMENT_ISSUES for i in invoice_issues) else "Review discrepancy…"
         rows.append((title, "Needs review" if gaps else claim_cells(row.printed_gross)[1]))
         facts = (
             ("Printed total", row.printed_gross), ("Printed subtotal", row.printed_subtotal),
-            ("Calculated subtotal", row.calculated_subtotal), ("Booked GL subtotal", row.booked_subtotal),
+            ("Calculated subtotal", row.calculated_subtotal),
+            *((("Calculated gross", row.calculated_gross),) if row.calculated_gross is not None else ()),
+            ("Booked GL subtotal", row.booked_subtotal),
             ("Booked GL total", row.booked_gross), ("Paid", row.paid),
         )
         refs = row.refs + tuple(ref for _, claim in facts if claim for ref in claim.refs)
-        records.append(Record(row.id, title, refs, attachment="Attach invoice…" if gaps else "",
-                              facts=facts, issues=gaps))
+        records.append(Record(row.id, title, refs, attachment="Attach invoice…" if can_attach and source_gaps else "",
+                              facts=facts, issues=gaps, review_action=review_action))
     add("Invoices", ("Vendor and invoice", "Review status"), rows, records,
         empty="No invoice records were reported for this revision.")
 
@@ -178,7 +211,7 @@ def review_tabs(snapshot, coordinator, inspect, attach):
     for comparison in snapshot.contract_comparisons:
         version = versions.get(comparison.version_id)
         keys = (comparison.version_id, version.agreement_id if version else None)
-        gaps = related(*keys)
+        gaps = tuple(issue.message for issue in related(*keys))
         rows.append((comparison.vendor, money(comparison.rate_cents),
                      "Needs review" if gaps else claim_cells(comparison.variance)[1]))
         detail = f"Approved rate before HST  {money(comparison.rate_cents)}"
@@ -191,7 +224,7 @@ def review_tabs(snapshot, coordinator, inspect, attach):
         refs = comparison.refs + tuple(v.source for v in versions.values()
                                        if version and v.agreement_id == version.agreement_id)
         records.append(Record(comparison.version_id, comparison.vendor, refs, detail,
-                              "Attach contract evidence…" if gaps else "", facts, gaps))
+                              "Attach contract evidence…" if can_attach and gaps else "", facts, gaps))
     add("Contracts", ("Vendor", "Approved rate", "Review status"), rows, records, (1,),
         empty="No contract comparisons were reported for this revision.")
     return tabs
@@ -266,7 +299,10 @@ class RecordList(QWidget):
             self.inspect(self.records[self.selected])
 
     def has_primary_action(self):
-        return self.inspector is not None and self.selected >= 0 and bool(self.records[self.selected].attachment)
+        if self.inspector is None or self.selected < 0:
+            return False
+        record = self.records[self.selected]
+        return bool(record.attachment or record.review_action)
 
     def selection_key(self):
         return self.records[self.selected].key if self.selected >= 0 else None
@@ -372,10 +408,16 @@ class RecordInspector(QWidget):
         root.setSpacing(8)
         layout.addWidget(scrolled(body), 1)
         root.addWidget(heading(record.title))
-        notice = label()
+        notice = status_label()
         status(notice, record.issues[0] if record.issues else "No exceptions for this record",
-               "warning" if record.issues else "saved")
-        root.addWidget(notice)
+               "warning" if record.issues else "")
+        context = QHBoxLayout()
+        context.addWidget(notice, 1)
+        if record.attachment and attach:
+            context.addWidget(button(record.attachment, lambda: attach(record), primary=True))
+        elif record.review_action:
+            context.addWidget(button(record.review_action, review, primary=True))
+        root.addLayout(context)
         if record.detail:
             root.addWidget(label(record.detail, muted=True))
         root.addWidget(rule())
@@ -399,12 +441,11 @@ class RecordInspector(QWidget):
             self.source_name = label(muted=True)
             self.source_name.setVisible(len(self.refs) == 1)
             self.thumbnail = EvidenceImage()
-            self.evidence_status = label(muted=True)
+            self.evidence_status = status_label()
             self.source_button = button("Open source…", self.open_source)
             evidence.addWidget(self.source_name)
             evidence.addWidget(self.thumbnail, 1)
             evidence.addWidget(self.evidence_status)
-            evidence.addWidget(self.source_button, alignment=Qt.AlignmentFlag.AlignLeft)
             self.show_source(0)
             content.addLayout(evidence, 5)
         else:
@@ -423,9 +464,10 @@ class RecordInspector(QWidget):
             row.addWidget(caption, 0, 0)
             row.addWidget(amount, 0, 1)
             if verification != value:
-                state = label()
+                state = label(muted=verification == "Verified")
+                state.setAccessibleName(f"{name} evidence status")
                 state.setAlignment(Qt.AlignmentFlag.AlignRight)
-                status(state, verification, "saved" if verification == "Verified" else "warning")
+                status(state, verification, "" if verification == "Verified" else "warning")
                 row.addWidget(state, 1, 0, 1, 2)
             if claim is not None and claim.reason:
                 caption.setToolTip(claim.reason)
@@ -436,10 +478,11 @@ class RecordInspector(QWidget):
         content.addLayout(facts, 5)
         root.addLayout(content, 1)
         actions = QHBoxLayout()
+        if record.refs:
+            actions.addWidget(self.source_button)
         actions.addStretch()
-        actions.addWidget(button("Open record details…", review))
-        if record.attachment and attach:
-            actions.addWidget(button(record.attachment, lambda: attach(record), primary=True))
+        if not record.review_action:
+            actions.addWidget(button("Open record details…", review))
         layout.addLayout(actions)
 
     def show_source(self, index):
@@ -573,11 +616,12 @@ class FinalizeDialog(QDialog):
 
 class RecordDialog(QDialog):
     def __init__(self, coordinator, snapshot, key, title, refs, parent=None, *,
-                 detail="", attachment="", reviewable=True):
+                 detail="", attachment="", attachment_target=None, reviewable=True):
         super().__init__(parent)
         apply_theme(self)
         self.setWindowTitle("Record review" if reviewable else "Report evidence")
         self.coordinator, self.snapshot, self.key = coordinator, snapshot, key
+        self.attachment_target = attachment_target or key
         self.operation = None
         self.refs = tuple(dict.fromkeys(refs))
         self.saved_note = ""
@@ -595,7 +639,7 @@ class RecordDialog(QDialog):
             for ref in self.refs:
                 evidence.addItem(f"{paths.get(ref.source_id, ref.source_id)}  ·  {ref.locator}")
             layout.addWidget(evidence)
-            self.evidence_status = label()
+            self.evidence_status = status_label()
             evidence_actions = QHBoxLayout()
             open_evidence = button("Open selected evidence",
                                    lambda: self.open_evidence(self.refs[evidence.currentRow()], paths))
@@ -652,7 +696,7 @@ class RecordDialog(QDialog):
             return
         self.note = QPlainTextEdit()
         self.note.setAccessibleName("Draft note")
-        self.note_status = label()
+        self.note_status = status_label()
         self.retry_note = button("Retry note save", self.save_note)
         self.retry_note.hide()
         self.timer = QTimer(self, singleShot=True, interval=350)
@@ -720,7 +764,7 @@ class RecordDialog(QDialog):
 
     def attach(self):
         if file := choose_evidence(self, self.snapshot):
-            self.operation = ("attach_evidence", self.key, file)
+            self.operation = ("attach_evidence", self.attachment_target, file)
             self.accept()
 
     def decide(self, action, title):

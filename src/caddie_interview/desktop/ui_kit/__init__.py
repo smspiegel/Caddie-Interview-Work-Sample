@@ -1,7 +1,10 @@
 """Shared Qt Widgets for the close."""
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QFont, QFontDatabase
+from functools import cache
+from pathlib import Path
+
+from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QFont, QFontDatabase, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -22,7 +25,7 @@ QFrame#rule { background: #cdcbbf; border: none; }
 QScrollArea { border: none; background: transparent; }
 QWidget#inspectorBody { background: #fffdf8; }
 QWidget#exportDetails { background: #f8f6ee; }
-QLabel#sourcePreview { background: #eae8dd; border: 1px solid #d6d3c7; }
+QLabel#sourcePreview { border: 1px solid #d6d3c7; }
 QLabel[muted="true"] { color: #57564e; }
 QLabel[tone="error"] { color: #862c24; }
 QLabel[tone="saved"] { color: #2f583e; }
@@ -44,11 +47,11 @@ QPushButton[primary="true"] { background: #252522; color: #fffdf8; border-color:
 QPushButton[primary="true"]:hover { background: #393934; }
 QPushButton[primary="true"]:pressed { background: #505049; }
 QPushButton:disabled, QPushButton[primary="true"]:disabled {
-    background: #eeece3; color: #605e55; border-color: #d2cfc3;
+    background: transparent; color: #605e55; border-color: #d2cfc3;
 }
 QLineEdit, QPlainTextEdit { padding: 5px; }
 QHeaderView::section {
-    background: #ebe9df; color: #242722; font-weight: 600; border: 0;
+    background: #f8f6ee; color: #242722; font-weight: 600; border: 0;
     border-bottom: 1px solid #cdcbbf; padding: 7px 8px;
 }
 QTableWidget::item { padding: 4px 8px; border-bottom: 1px solid #e1ded3; }
@@ -63,22 +66,40 @@ QCheckBox { border: 2px solid transparent; }
 
 
 TYPE_SCALE = {"title": 1.6, "section": 1.25}
+DEMO_FAMILY = "Hedvig Letters Sans"
+
+
+@cache
+def hedvig_available():
+    if DEMO_FAMILY in QFontDatabase.families():
+        return True
+    asset = Path(__file__).with_name("fonts") / "HedvigLettersSans-Regular.ttf"
+    if not asset.is_file():
+        return False
+    font_id = QFontDatabase.addApplicationFont(str(asset))
+    return font_id >= 0 and DEMO_FAMILY in QFontDatabase.applicationFontFamilies(font_id)
 
 
 def base_font():
     font = QFont(QApplication.font())
-    if "Hedvig Letters Sans" in QFontDatabase.families():
-        font.setFamily("Hedvig Letters Sans")
+    if hedvig_available():
+        font.setFamily(DEMO_FAMILY)
+        font.setStyleName("")
     return font
 
 
 def apply_theme(window):
-    window.setFont(base_font())
-    window.setStyleSheet(STYLE)
+    font = base_font()
+    window.setFont(font)
+    family_rule = f'QWidget {{ font-family: "{DEMO_FAMILY}"; }}' if hedvig_available() else ""
+    window.setStyleSheet(STYLE + family_rule)
 
 
 def label(text="", *, muted=False, strong=False):
-    widget = QLabel(text)
+    return configure_label(QLabel(text), muted=muted, strong=strong)
+
+
+def configure_label(widget, *, muted=False, strong=False):
     widget.setTextFormat(Qt.TextFormat.PlainText)
     widget.setWordWrap(True)
     widget.setProperty("muted", muted)
@@ -115,10 +136,44 @@ def scrolled(widget):
     return scroll
 
 
+class StatusLabel(QLabel):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        tone = self.property("tone")
+        if not self.text() or tone not in {"warning", "error", "saved"}:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(self.palette().color(self.foregroundRole()))
+        pen.setWidthF(1.35)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        text_height = self.heightForWidth(self.width())
+        top = max(0, (self.height() - text_height) / 2) if text_height >= 0 else 0
+        painter.translate(1, top + max(0, (self.fontMetrics().height() - 12) / 2))
+        if tone == "warning":
+            painter.drawPolygon([QPointF(6, 1), QPointF(12, 12), QPointF(0, 12)])
+            painter.drawLine(QPointF(6, 4.5), QPointF(6, 7.3))
+            painter.drawPoint(QPointF(6, 9.5))
+        elif tone == "error":
+            painter.drawEllipse(QPointF(6, 6), 5.5, 5.5)
+            painter.drawLine(QPointF(4, 4), QPointF(8, 8))
+            painter.drawLine(QPointF(4, 8), QPointF(8, 4))
+        else:
+            painter.drawPolyline([QPointF(1, 6), QPointF(4.5, 9.5), QPointF(11.5, 2)])
+
+
+def status_label():
+    return configure_label(StatusLabel())
+
+
 def status(widget, text, tone=""):
     changed = text != widget.text()
     widget.setText(text)
     widget.setProperty("tone", tone)
+    if isinstance(widget, StatusLabel):
+        widget.setContentsMargins(20 if text and tone in {"warning", "error", "saved"} else 0, 0, 0, 0)
     widget.style().unpolish(widget)
     widget.style().polish(widget)
     if text and changed and widget.isVisible():

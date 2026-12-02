@@ -26,6 +26,7 @@
 
 ## Done
 
+- Show Documents check status and the full source list in two columns. See [REQ-14](REQUIREMENTS.md).
 - Guide the desktop through source checks, ordered review sections, and export. See [REQ-13](REQUIREMENTS.md).
 - Fit desktop evidence panels, review tables, and disclosures to their content across laptop, compact, and maximized layouts.
 - Preview cited Excel cells and record reason-only acknowledgments under the demo profile. See [REQ-12](REQUIREMENTS.md).

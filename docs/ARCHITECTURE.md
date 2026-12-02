@@ -18,6 +18,8 @@ Bank reconciliation and invoice validation can start once their inputs are ready
 
 The desktop shows a connected path through Documents, Bank, Invoices, Contracts, Findings, and Export. It runs down the sidebar on wide windows and across the top on compact windows. The active stop is highlighted and the line tracks sections opened in the current session. Each section names what to check and where the next action goes. Back actions and the path allow revisiting evidence. Finding status changes through recorded review actions. Findings summarize open items and acknowledgments before export. Draft export can retain open findings. Finalization uses the acknowledgment and disclosure already required by the coordinator.
 
+Documents shows the check result, a short statement coverage cue when relevant, and the source file list. The file total counts inventory entries. Finding counts belong to review and retain their own meaning.
+
 ## Desktop progress
 
 Intake reports the current document and the number of documents already checked in that pass. The count covers supported documents selected for parsing, including inputs that produce an exception. When checks reapply saved attachments, the coordinator reports preparation and starts a separate intake pass. Reconciliation, spend review, and workspace saving report their current stage. The desktop receives worker updates through Qt signals. The callback is optional for callers such as the CLI. The desktop cycles a trailing dot indicator while a worker is active.

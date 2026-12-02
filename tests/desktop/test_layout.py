@@ -86,7 +86,7 @@ def texts(parent):
     return "\n".join(label.text() for label in parent.findChildren(QLabel) if label.isVisible())
 
 
-def test_second_month_documents_show_files_and_coverage_after_checks(qt, tmp_path, monkeypatch):
+def test_second_month_documents_show_files_and_check_result(qt, tmp_path, monkeypatch):
     from caddie_interview.desktop import CloseWindow
 
     coordinator = FixtureCoordinator()
@@ -100,10 +100,12 @@ def test_second_month_documents_show_files_and_coverage_after_checks(qt, tmp_pat
     window.primary.click()
     wait_until(lambda: window.job is None)
     assert window.pages.currentIndex() == 0
-    found = window.pages.currentWidget().findChild(QTableWidget, "packetFiles")
-    entries = " ".join(found.item(r, c).text() for r in range(found.rowCount()) for c in range(found.columnCount()))
+    entries = texts(window.documents.files)
     assert "oct-operating.pdf" in entries and "oct-harbor.pdf" in entries
-    assert "8 of 12" in entries and "Missing page 2" in entries
+    assert "Source files (4)" in entries
+    assert "Missing page 2" not in entries and "8 of 12" not in entries
+    assert window.documents.title.text() == "Checks complete. Draft saved."
+    assert not window.sidebar_gaps.isVisible()
     assert window.primary.text() == "Review bank"
     window.close()
 
@@ -119,7 +121,7 @@ def test_second_month_selected_record_and_clean_section(qt):
     window = CloseWindow(coordinator, OCTOBER)
     window.resize(1300, 800)
     window.show()
-    assert window.primary.text() == "Resume close"
+    assert window.primary.text() == "Review bank"
     window.primary.click()
     wait_until(lambda: window.job is None)
     tabs = window.pages.currentWidget()
@@ -235,7 +237,7 @@ def test_checks_failure_keeps_folder_and_can_retry(qt, tmp_path, monkeypatch):
     retry.click()
     wait_until(lambda: window.job is None)
     assert window.primary.text() == "Review bank"
-    assert window.status.property("tone") == "saved"
+    assert window.documents.title.text() == "Checks complete. Draft saved."
     assert not retry.isVisible()
     assert attempts == [tmp_path, tmp_path]
     window.close()
@@ -373,7 +375,7 @@ def test_complete_statement_with_reconciliation_gap_offers_review(qt):
     window.close()
 
 
-def test_documents_leads_with_follow_up_and_discloses_inventory(qt):
+def test_documents_points_to_bank_without_showing_evidence_details(qt):
     from caddie_interview.desktop import CloseWindow
 
     coordinator = FixtureCoordinator()
@@ -382,20 +384,13 @@ def test_documents_leads_with_follow_up_and_discloses_inventory(qt):
     window.show()
     try:
         documents = window.documents
-        assert "Bank statement incomplete" in texts(documents)
-        details = next(b for b in documents.follow_up.findChildren(QPushButton) if b.text() == "Details")
-        details.click()
-        assert "Missing page 2" in texts(documents)
-        assert not documents.grid.isVisible()
-        documents.inventory.toggle.click()
-        assert documents.grid.isVisible()
+        assert "Start in Bank. Statement coverage is incomplete." in texts(documents.summary)
         assert "october-reviewed-17" not in texts(documents)
-        follow_up = next(button for button in documents.findChildren(QPushButton)
-                         if button.text() == "Review statement")
-        follow_up.click()
+        assert "oct-operating.pdf" in texts(documents)
+        window.primary.click()
+        wait_until(lambda: window.job is None)
         tabs = window.pages.currentWidget()
-        assert tabs.currentIndex() == 0
-        assert tabs.currentWidget().selection_key() == "2400"
+        assert tabs.tabText(tabs.currentIndex()) == "Bank"
     finally:
         window.close()
 
@@ -530,27 +525,30 @@ def test_workflow_buttons_have_semantic_roles(qt):
         window.close()
 
 
-def test_documents_statement_action_anchors_to_card_edge(qt):
-    from PySide6.QtCore import QPoint
-
+def test_documents_uses_equal_columns_and_wraps_long_filenames(qt):
     from caddie_interview.desktop import CloseWindow
-    from caddie_interview.desktop.ui_kit import GAP
 
     coordinator = FixtureCoordinator()
-    coordinator.snapshot, _ = october_close()
+    snapshot, _ = october_close()
+    long_name = "bank_statement_for_account_2400_from_october_with_a_very_long_original_filename.pdf"
+    refs = (SourceRef("long-file", long_name), *snapshot.intake_refs)
+    coordinator.snapshot = replace(snapshot, intake_refs=refs)
     window = CloseWindow(coordinator, OCTOBER)
-    window.resize(1220, 790)
+    window.resize(760, 760)
     window.show()
     try:
         qt.processEvents()
-        controls = window.documents.follow_up.findChildren(QPushButton)
-        action = next(b for b in controls if b.text() == "Review statement")
-        disclosure = next(b for b in controls if b.text() == "Details")
-        frame = action.parentWidget()
-        assert disclosure.property("actionRole") == "disclosure"
-        assert frame.objectName() == "statementFollowUp"
-        assert frame.width() - action.mapTo(frame, QPoint(action.width(), 0)).x() == GAP
-        assert action.y() > disclosure.mapTo(frame, QPoint(0, 0)).y()
+        columns = window.documents.file_columns
+        first = columns.itemAtPosition(0, 0).widget()
+        second = columns.itemAtPosition(0, 1).widget()
+        assert abs(first.width() - second.width()) <= 1
+        filename = next(item for item in first.findChildren(QLabel) if item.text() == long_name)
+        layout, height = filename.filename_layout(filename.width())
+        assert layout.lineCount() > 1
+        assert filename.height() >= height
+        assert filename.width() <= first.width()
+        last = layout.lineAt(layout.lineCount() - 1)
+        assert layout.text()[:last.textStart() + last.textLength()].replace("\u200b", "") == long_name
     finally:
         window.close()
 

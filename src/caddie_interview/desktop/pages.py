@@ -1,26 +1,61 @@
 """Documents and export views for a saved revision."""
 
 from collections import Counter
+from math import ceil
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices
-from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QHeaderView, QVBoxLayout, QWidget
+from PySide6.QtCore import QPointF, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QPainter, QTextLayout, QTextOption
+from PySide6.QtWidgets import QBoxLayout, QGridLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from ..contracts import DRAFT
-from .review import STATEMENT_INCOMPLETE_TITLE, Record, RecordList, claim_cells, coverage_text, review_counts
+from .review import Record, RecordList, claim_cells, coverage_text, review_counts
 from .ui_kit import (
-    GAP, SPACE, TIGHT, TONE_INK, Details, Disclosure, FileLabel, badge, button, file_icon, heading, label, rule, scrolled, set_badge,
-    set_cell_badge, status, status_label, table,
+    GAP, SPACE, Details, FileLabel, badge, button, heading, label, rule, scrolled, set_cell_badge,
 )
 
 
+class FilenameLabel(QLabel):
+    def __init__(self, name):
+        super().__init__(name)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        hint.setWidth(0)
+        return hint
+
+    def filename_layout(self, width):
+        display_name = self.text().replace("_", "_\u200b").replace(".", "\u200b.")
+        layout = QTextLayout(display_name, self.font())
+        options = QTextOption()
+        options.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        layout.setTextOption(options)
+        height = 0.0
+        layout.beginLayout()
+        while (line := layout.createLine()).isValid():
+            line.setLineWidth(max(width, 1))
+            line.setPosition(QPointF(0, height))
+            height += line.height()
+        layout.endLayout()
+        return layout, ceil(height)
+
+    def heightForWidth(self, width):
+        return self.filename_layout(width)[1]
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        self.filename_layout(self.width())[0].draw(painter, QPointF(0, 0))
+
+
 class DocumentsPage(QWidget):
-    def __init__(self, open_bank):
+    def __init__(self):
         super().__init__(objectName="exportDetails")
-        self.open_bank = open_bank
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        # Reserve a gutter for the native overlay scrollbar.
+        layout.setContentsMargins(0, 0, GAP, 0)
         layout.setSpacing(GAP)
 
         self.summary = QWidget(objectName="documentsIntro")
@@ -31,116 +66,64 @@ class DocumentsPage(QWidget):
         self.caption = label(muted=True)
         text.addWidget(self.title)
         text.addWidget(self.caption)
-        self.counts = QWidget()
-        counts = QHBoxLayout(self.counts)
-        counts.setContentsMargins(0, 0, 0, 0)
-        counts.setSpacing(SPACE)
-        self.outstanding = badge()
-        self.acknowledged = badge()
-        counts.addWidget(self.outstanding)
-        counts.addWidget(self.acknowledged)
-        counts.addStretch()
-        text.addWidget(self.counts)
-        self.details = Details()
 
-        self.files = QWidget()
-        self.files_layout = QVBoxLayout(self.files)
-        self.files_layout.setContentsMargins(0, 0, 0, 0)
-        self.files_layout.setSpacing(GAP)
-        self.follow_up = QWidget()
-        self.follow_up_layout = QVBoxLayout(self.follow_up)
-        self.follow_up_layout.setContentsMargins(0, 0, 0, 0)
-        self.follow_up_layout.setSpacing(SPACE)
-        self.files_layout.addWidget(self.follow_up)
-        self.files_rule = rule()
-        self.files_layout.addWidget(self.files_rule)
-        self.inventory = Disclosure("File inventory", fill=True)
-        self.files_layout.addWidget(self.inventory, 1)
-        self.inventory.body.addWidget(self.details)
-        self.grid = None
-        layout.addWidget(self.files, 1)
+        self.files = QWidget(objectName="sourceFiles")
+        files_layout = QVBoxLayout(self.files)
+        files_layout.setContentsMargins(0, 0, 0, 0)
+        files_layout.setSpacing(SPACE)
+        files_layout.addWidget(rule())
+        self.files_heading = heading()
+        files_layout.addWidget(self.files_heading)
+        self.file_columns = QGridLayout()
+        self.file_columns.setHorizontalSpacing(GAP * 2)
+        self.file_columns.setVerticalSpacing(SPACE)
+        self.file_columns.setColumnStretch(0, 1)
+        self.file_columns.setColumnStretch(1, 1)
+        files_layout.addLayout(self.file_columns)
+        self.no_files = label("No source files in this close.", muted=True)
+        files_layout.addWidget(self.no_files)
+        layout.addWidget(self.files)
         layout.addStretch()
+        self.incomplete_statement = False
 
     def set_state(self, folder, snapshot, checked):
         if folder:
             self.title.setText("Source folder selected")
             self.caption.setText(str(folder))
         elif snapshot:
-            self.title.setText("Checks complete" if checked else "")
-            self.caption.setText("Start review by checking the bank statements and transaction coverage."
-                                 if checked else "Pick up the close and review the evidence on file.")
+            if snapshot.state != DRAFT:
+                self.title.setText("Finalized close on file")
+            else:
+                self.title.setText("Checks complete. Draft saved." if checked else "Draft on file")
+            self.caption.setText("Start in Bank. Statement coverage is incomplete."
+                                 if self.incomplete_statement else "Start in Bank to check the statements on file.")
         else:
             self.title.setText("Start with the source folder")
             self.caption.setText("Choose the folder with this period’s bank statements, ledger, invoices, and contracts.")
-        self.title.setVisible(bool(self.title.text()))
-        self.counts.setVisible(bool(snapshot) and folder is None)
-        has_files = snapshot is not None and folder is None
-        self.files.setVisible(has_files)
+        self.files.setVisible(snapshot is not None and folder is None)
 
     def load_snapshot(self, snapshot):
-        self.details.set_detail(f"Revision\n{snapshot.revision_id}")
-        outstanding, acknowledged = review_counts(snapshot)
-        set_badge(self.outstanding, f"{outstanding} outstanding" if outstanding else "No outstanding exceptions",
-                  "warning" if outstanding else "")
-        set_badge(self.acknowledged, f"{acknowledged} acknowledged" if acknowledged else "")
-        for index in range(self.follow_up_layout.count() - 1, -1, -1):
-            item = self.follow_up_layout.takeAt(index)
-            item.widget().deleteLater()
-
-        linked = Counter(ref.source_id for issue in snapshot.exceptions for ref in set(issue.refs))
         accounts = {item.account_code: item for item in snapshot.reconciliation.coverage}
-        coverage = {}
-        for statement in snapshot.reconciliation.statements:
-            info = coverage_text(accounts.get(statement.account_code), statement)
-            coverage[statement.source.source_id] = info
-            account = accounts.get(statement.account_code)
-            if info[1].startswith("Missing") or (
-                account and account.declared_row_count is not None
-                and account.observed_row_count < account.declared_row_count
-            ):
-                item = QWidget(objectName="statementFollowUp")
-                item.setProperty("paper", True)
-                item_layout = QVBoxLayout(item)
-                item_layout.setContentsMargins(GAP, GAP, GAP, GAP)
-                item_layout.setSpacing(SPACE)
-                item_layout.addWidget(label(f"Bank account {statement.account_code}", strong=True))
-                gap = status_label()
-                status(gap, STATEMENT_INCOMPLETE_TITLE, "warning")
-                item_layout.addWidget(gap)
-                item_layout.addWidget(Details("\n".join(reversed(info))))
-                action = button("Review statement",
-                                lambda _checked=False, code=statement.account_code: self.open_bank(code),
-                                role="yellow", icon_name="file-search")
-                item_layout.addWidget(action, alignment=Qt.AlignmentFlag.AlignRight)
-                self.follow_up_layout.addWidget(item)
-        self.follow_up.setVisible(bool(self.follow_up_layout.count()))
-        self.files_rule.setVisible(bool(self.follow_up_layout.count()))
+        self.incomplete_statement = any(
+            coverage_text(accounts.get(statement.account_code), statement)[1].startswith("Missing")
+            for statement in snapshot.reconciliation.statements
+        ) or any(item.declared_row_count is not None and item.observed_row_count < item.declared_row_count
+                 for item in accounts.values())
 
-        if self.grid is not None:
-            self.inventory.body.removeWidget(self.grid)
-            self.grid.deleteLater()
-
-        count = len(snapshot.intake_refs)
-        self.inventory.toggle.setText(f"File inventory ({count})")
-        rows = []
+        while self.file_columns.count():
+            row = self.file_columns.takeAt(0).widget()
+            row.hide()
+            row.deleteLater()
+        self.files_heading.setText(f"Source files ({len(snapshot.intake_refs)})")
+        self.no_files.setVisible(not snapshot.intake_refs)
         names = Counter(Path(ref.locator).name for ref in snapshot.intake_refs)
-        for ref in snapshot.intake_refs:
-            counts, pages = coverage.get(ref.source_id, ("", ""))
-            evidence = "\n".join(part for part in (pages, counts) if part)
-            if not evidence and linked[ref.source_id]:
-                evidence = "Referenced by an exception"
-            name = Path(ref.locator).name
-            rows.append((name if names[name] == 1 else ref.locator, evidence or "Source on file"))
-        self.grid = table("Source files from the reviewed revision", ("File", "Evidence"), rows, fit=True)
-        for row, ref in enumerate(snapshot.intake_refs):
-            self.grid.item(row, 0).setIcon(file_icon(ref.locator))
-            self.grid.item(row, 0).setToolTip(ref.locator)
-            if coverage.get(ref.source_id, ("", ""))[1].startswith("Missing"):
-                self.grid.item(row, 1).setForeground(QColor(TONE_INK["warning"]))
-        self.grid.setObjectName("packetFiles")
-        self.grid.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.inventory.body.addWidget(self.grid, 1)
-        self.inventory.set_expanded(False)
+        for i, ref in enumerate(snapshot.intake_refs):
+            basename = Path(ref.locator).name
+            name = FilenameLabel(basename if names[basename] == 1 else ref.locator)
+            item = FileLabel(name, ref.locator)
+            item.setToolTip(ref.locator)
+            item.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            self.file_columns.addWidget(item, i // 2, i % 2)
 
 
 class ExportPage(QWidget):

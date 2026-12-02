@@ -133,7 +133,7 @@ class CloseWindow(QMainWindow):
         stage_copy.addWidget(self.step_guidance)
         self.pages = QStackedWidget()
         self.pages.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-        self.documents = DocumentsPage(lambda code: self.open_review_section(ReviewSection.BANK, code))
+        self.documents = DocumentsPage()
         stage_copy.addWidget(self.documents.summary)
         self.stage_layout.addLayout(stage_copy, 1)
         main.addWidget(stage)
@@ -247,8 +247,7 @@ class CloseWindow(QMainWindow):
                 action = "Run checks"
                 guidance = "Run checks to find gaps in the selected source files."
             elif snapshot:
-                action = "Review bank" if self.checked_packet_here else "Resume close"
-                title = "Documents" if self.checked_packet_here else "Resume close"
+                action = "Review bank"
             else:
                 action = "Choose folder…"
         elif index == 1:
@@ -308,8 +307,9 @@ class CloseWindow(QMainWindow):
         if snapshot:
             outstanding, _ = review_counts(snapshot)
             self.sidebar_status.setText(snapshot.state)
-            set_badge(self.sidebar_gaps, f"{outstanding} outstanding" if outstanding else "No outstanding issues",
-                      "warning" if outstanding else "")
+            findings = f"{outstanding} {'finding' if outstanding == 1 else 'findings'} to review"
+            sidebar_text = (findings if outstanding else "No open findings") if index != 0 else ""
+            set_badge(self.sidebar_gaps, sidebar_text, "warning" if outstanding else "")
         else:
             self.sidebar_status.setText("No saved close")
             set_badge(self.sidebar_gaps, "")
@@ -332,7 +332,7 @@ class CloseWindow(QMainWindow):
                     self.open_review_section(ReviewSection.BANK)
                 elif self.snapshot:
                     self.start_job("Open saved close", lambda: self.coordinator.review(self.scope),
-                                   self.show_snapshot)
+                                   self.open_bank_from_saved)
                 else:
                     self.choose_folder()
             case 1:
@@ -358,14 +358,17 @@ class CloseWindow(QMainWindow):
         self.folder = None
         self.checked_packet_here = True
         self.show_snapshot(snapshot, step=0)
-        self.show_feedback("Checks complete. Draft saved.", "saved")
+
+    def open_bank_from_saved(self, snapshot):
+        self.show_snapshot(snapshot, step=0)
+        self.open_review_section(ReviewSection.BANK)
 
     def choose_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Choose the source folder", str(self.folder or ""))
         if folder:
             self.folder = Path(folder)
             self.show_step(0)
-            self.show_feedback("Source folder selected.")
+            self.show_feedback("")
 
     def show_snapshot(self, snapshot, step=1):
         previous_id = self.snapshot.revision_id if self.snapshot else None

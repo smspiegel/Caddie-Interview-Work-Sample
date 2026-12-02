@@ -14,6 +14,10 @@ This is the proposed design for a single-user desktop app. Dana opens or creates
 
 Bank reconciliation and invoice validation can start once their inputs are ready. Bank matches provide evidence for payment dates and amounts. Invoice validation establishes what was billed. A missing bank page limits transaction verification. Invoice and contract review continue, and the report discloses affected figures.
 
+## Desktop progress
+
+Intake reports the current document and the number of documents already checked in that pass. The count covers supported documents selected for parsing, including inputs that produce an exception. When checks reapply saved attachments, the coordinator reports preparation and starts a separate intake pass. Reconciliation, spend review, and workspace saving report their current stage. The desktop receives worker updates through Qt signals. The callback is optional for callers such as the CLI. The desktop cycles a trailing dot indicator while a worker is active.
+
 ## Local workspace and audit history
 
 Use one SQLite database per workspace, shared across months and scoped by clinic and period. For the pilot, store original PDFs, images, and workbooks in the database alongside the extracted records. This makes a workspace backup a single consistent copy. A database plus an evidence folder would also work, but both would have to be backed up and restored together.
@@ -26,6 +30,8 @@ Use one SQLite database per workspace, shared across months and scoped by clinic
 Workflows pass record IDs and results through the local database. A new month reuses approved contract versions and carries forward open payables and outstanding reconciliation items from the prior saved close, with links to their origin. Unreviewed prior-period items stay visible as exceptions. On the first run, the prior-payables workbook provides the opening list. Draft notes and in-progress corrections are saved locally. Applying a correction, recording a review decision, and finalizing a report each require an explicit action.
 
 Each revision has an active packet for reprocessing. Carried references resolve source bytes by content hash across the workspace, so an agreement can remain traceable through later closes without being imported again.
+
+The desktop previews a bounded range of saved Excel evidence around a cited cell. Saving a copy writes the original bytes. The demo profile supplies Dana as the reviewer when the operator acknowledges a finding and enters a reason.
 
 For the pilot, assume one operator uses a workspace at a time. A recorded reviewer name supports the audit trail. Verifying identities independently would be a separate design choice.
 

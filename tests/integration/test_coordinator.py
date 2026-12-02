@@ -61,7 +61,7 @@ def workflow_modules(monkeypatch):
         vars(module).update(entries)
         monkeypatch.setitem(sys.modules, module.__name__, module)
 
-    def load(folder, scope):
+    def load(folder, scope, *, progress=None):
         files = []
         for path in sorted(folder.rglob("*")):
             if path.is_file():

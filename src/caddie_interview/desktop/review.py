@@ -25,9 +25,11 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QPlainTextEdit,
     QScrollArea,
     QSizePolicy,
+    QTableWidget,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -35,10 +37,13 @@ from PySide6.QtWidgets import (
 
 from ..contracts import DRAFT, Claim, Decision, ExceptionItem, SourceRef, Statement
 from .ui_kit import (
-    GAP, INSET, SPACE, TIGHT, Details, Disclosure, SourcePicker, badge, button, chip, confirm, dialog_layout, heading,
-    label, rule, scrolled, set_cell_badge, status, status_label, table,
+    GAP, INSET, SPACE, TIGHT, Details, Disclosure, FileLabel, SourcePicker, badge, button, chip, confirm,
+    dialog_layout, file_icon, heading, label, rule, scrolled, set_cell_badge, status, status_label, table,
 )
+from .workbook import workbook_evidence
 
+
+DEMO_REVIEWER = "Dana"
 
 INVOICE_SOURCE_GAPS = {
     "invoice-pending", "invoice-total-obscured", "invoice-unreadable", "invoice-unidentified", "ocr-unreliable",
@@ -171,7 +176,8 @@ def review_tabs(snapshot, coordinator, inspect, attach):
                 attachment = "Attach contract evidence…"
             elif issue.code in STATEMENT_SOURCE_GAPS and issue.subject_id in account_codes | statement_accounts.keys():
                 attachment = "Attach complete statement…"
-        title = finding_text(snapshot, issue) if issue.code == STATEMENT_INCOMPLETE else issue.message
+        friendly_title = {STATEMENT_INCOMPLETE, "unmatched_bank_line", "unmatched_gl_row", "unverifiable_coverage"}
+        title = finding_text(snapshot, issue) if issue.code in friendly_title else issue.message
         details = ""
         if issue.code == STATEMENT_INCOMPLETE:
             code = statement_accounts.get(issue.subject_id, issue.subject_id)
@@ -530,6 +536,7 @@ class RecordInspector(QWidget):
         self.has_facts = bool(record.facts)
         self.has_document = bool(record.refs)
         self.source_available = False
+        self.source_button = None
         header = QWidget(objectName="inspectorBody")
         header_layout = QVBoxLayout(header)
         header_layout.setContentsMargins(GAP, GAP, GAP, GAP)
@@ -624,17 +631,20 @@ class RecordInspector(QWidget):
                 sources.setAccessibleName("Choose supporting evidence")
                 for ref in self.refs:
                     name = Path(self.paths.get(ref.source_id, "Stored evidence")).name
-                    sources.addItem(f"{name} · {ref.locator}")
+                    sources.addItem(file_icon(name), f"{name} · {ref.locator}")
                     sources.setItemData(sources.count() - 1, ref.locator, Qt.ItemDataRole.ToolTipRole)
                 sources.currentIndexChanged.connect(self.show_source)
                 evidence.addWidget(sources)
             self.source_name = label(muted=True)
-            self.source_name.setVisible(len(self.refs) == 1)
+            self.source_caption = FileLabel(self.source_name)
+            self.source_caption.setVisible(len(self.refs) == 1)
             self.thumbnail = EvidenceImage()
             self.evidence_status = status_label()
             self.evidence_details = Details()
-            self.source_button = button("Open source…", self.open_source, icon_name="external-link")
-            evidence.addWidget(self.source_name)
+            if not record.statement:
+                self.source_button = button("Open source…", self.open_source, icon_name="external-link")
+                self.source_button.setParent(self)
+            evidence.addWidget(self.source_caption)
             evidence.addWidget(self.thumbnail, 1)
             evidence.addWidget(self.evidence_status)
             evidence.addWidget(self.evidence_details)
@@ -657,7 +667,7 @@ class RecordInspector(QWidget):
             actions.addWidget(button("Check extraction…",
                                      lambda: StatementExtraction(coordinator, record.statement, path, self).exec(),
                                      icon_name="file-search"))
-        elif record.refs:
+        elif self.source_button is not None:
             actions.addWidget(self.source_button)
         actions.addStretch()
         if not record.review_action:
@@ -665,7 +675,7 @@ class RecordInspector(QWidget):
         layout.addLayout(actions)
 
     def acknowledge(self, snapshot, finding):
-        decision = acknowledgement_dialog(self, finding)
+        decision = acknowledgement_dialog(self, finding, snapshot)
         if decision:
             self.window().save_acknowledgement(snapshot, decision)
 
@@ -692,6 +702,7 @@ class RecordInspector(QWidget):
             self.facts_pane.setMinimumWidth(measure)
         if hasattr(self, "thumbnail"):
             self.thumbnail.setMinimumHeight(min(500, max(240, self.width() * 2 // 3)) if switch else 176)
+        if self.source_button is not None:
             self.source_button.setVisible(self.source_available and show_document)
 
     def show_source(self, index):
@@ -701,8 +712,10 @@ class RecordInspector(QWidget):
         name = Path(path).name
         self.source_name.setText(ref.locator if ref.locator != path else name)
         self.source_name.setToolTip(path)
+        self.source_caption.set_path(path)
         self.thumbnail.hide()
-        self.source_button.hide()
+        if self.source_button is not None:
+            self.source_button.hide()
         self.source_available = False
         self.evidence_status.clear()
         self.evidence_details.set_detail("")
@@ -724,7 +737,8 @@ class RecordInspector(QWidget):
             self.thumbnail.show_image(pixmap)
             self.thumbnail.show()
             self.source_available = True
-            self.source_button.show()
+            if self.source_button is not None:
+                self.source_button.show()
         except (OSError, ValueError, SQLiteError) as error:
             status(self.evidence_status, "Preview unavailable. Open record details to view the source references.")
             self.evidence_details.set_detail(str(error))
@@ -792,23 +806,31 @@ class StatementExtraction(QDialog):
 
 def show_evidence_dialog(parent, content, ref, path):
     preview = QDialog(parent)
-    layout = dialog_layout(preview, Path(path).name, ref.locator)
-    if content.startswith(b"%PDF-"):
-        view = source_pdf(preview, content)
-    else:
-        image = QPixmap()
-        if not image.loadFromData(content):
-            raise ValueError("Preview is available for PDFs and images. Save a copy to open this file locally.")
-        view = QScrollArea()
-        view.setAccessibleName("Evidence image")
-        image_label = label()
-        image_label.setPixmap(image)
-        view.setWidget(image_label)
-    layout.addWidget(view, 1)
-    layout.addWidget(button("Close", preview.accept), alignment=Qt.AlignmentFlag.AlignRight)
-    preview.resize(760, 640)
-    preview.exec()
-    preview.deleteLater()
+    spreadsheet = Path(path).suffix.lower() in {".xlsx", ".xlsm"}
+    try:
+        layout = dialog_layout(preview, Path(path).name, ref.locator, file_path=path)
+        if spreadsheet:
+            view, caption = workbook_evidence(content, ref.locator)
+            layout.addWidget(label(caption, muted=True))
+        elif content.startswith(b"%PDF-"):
+            view = source_pdf(preview, content)
+        else:
+            image = QPixmap()
+            if not image.loadFromData(content):
+                raise ValueError("Save an evidence copy to open this file in another app.")
+            view = QScrollArea()
+            view.setAccessibleName("Evidence image")
+            image_label = label()
+            image_label.setPixmap(image)
+            view.setWidget(image_label)
+        layout.addWidget(view, 1)
+        layout.addWidget(button("Close", preview.accept), alignment=Qt.AlignmentFlag.AlignRight)
+        preview.resize(1050 if spreadsheet else 760, 640)
+        if spreadsheet and (cell := view.currentItem()) is not None:
+            QTimer.singleShot(0, view, lambda: view.scrollToItem(cell, QTableWidget.ScrollHint.PositionAtCenter))
+        preview.exec()
+    finally:
+        preview.deleteLater()
 
 
 def choose_evidence(parent, snapshot):
@@ -822,14 +844,12 @@ def choose_evidence(parent, snapshot):
     return file if confirm(parent, "Apply new evidence", message, "Apply evidence") else None
 
 
-def acknowledgement_dialog(parent, finding):
+def acknowledgement_dialog(parent, finding, snapshot):
     dialog = QDialog(parent)
-    layout = dialog_layout(dialog, "Acknowledge gap", INVOICE_NOTICES.get(finding.code, finding.message))
+    layout = dialog_layout(dialog, "Acknowledge gap", finding_text(snapshot, finding))
     form = QFormLayout()
-    reviewer = QLineEdit()
     reason = QLineEdit()
-    form.addRow("&Reviewer", reviewer)
-    form.addRow("Why is the evidence unavailable?", reason)
+    form.addRow("&Reason", reason)
     layout.addLayout(form)
     controls = QDialogButtonBox()
     controls.addButton(button("Cancel"), QDialogButtonBox.ButtonRole.RejectRole)
@@ -839,13 +859,10 @@ def acknowledgement_dialog(parent, finding):
     controls.rejected.connect(dialog.reject)
     layout.addWidget(controls)
 
-    def validate():
-        apply.setEnabled(bool(reviewer.text().strip() and reason.text().strip()))
-
-    reviewer.textChanged.connect(validate)
-    reason.textChanged.connect(validate)
+    reason.textChanged.connect(lambda text: apply.setEnabled(bool(text.strip())))
+    reason.setFocus()
     if dialog.exec():
-        return Decision(finding.id, "acknowledge", reviewer.text().strip(), datetime.now(UTC),
+        return Decision(finding.id, "acknowledge", DEMO_REVIEWER, datetime.now(UTC),
                         reason.text().strip(), finding.refs)
     return None
 
@@ -915,7 +932,7 @@ class RecordDialog(QDialog):
         self.operation = None
         self.refs = tuple(dict.fromkeys(refs))
         self.saved_note = ""
-        layout = dialog_layout(self, title, "Record review" if reviewable else "Report evidence")
+        layout = dialog_layout(self, title, "" if reviewable else "Report evidence")
         if issues:
             notice = status_label()
             status(notice, issues[0], "warning")
@@ -941,16 +958,19 @@ class RecordDialog(QDialog):
             evidence = QListWidget()
             evidence.setAccessibleName("Evidence references")
             for ref in self.refs:
-                evidence.addItem(f"{paths.get(ref.source_id, ref.source_id)}  ·  {ref.locator}")
+                path = paths.get(ref.source_id, ref.source_id)
+                evidence.addItem(QListWidgetItem(file_icon(path), f"{path}  ·  {ref.locator}"))
+            evidence.setFixedHeight(min(evidence.count(), 4) * evidence.sizeHintForRow(0) + SPACE)
             layout.addWidget(evidence)
             self.evidence_status = status_label()
             evidence_actions = QHBoxLayout()
-            open_evidence = button("Open selected evidence",
-                                   lambda: self.open_evidence(self.refs[evidence.currentRow()], paths))
+            open_evidence = button("Preview evidence",
+                                   lambda: self.open_evidence(self.refs[evidence.currentRow()], paths),
+                                   icon_name="file-search")
             save_copy = button("Save evidence copy…",
-                               lambda: self.save_evidence(self.refs[evidence.currentRow()], paths))
-            for action in (open_evidence, save_copy):
-                action.setEnabled(False)
+                               lambda: self.save_evidence(self.refs[evidence.currentRow()], paths), icon_name="download")
+            evidence_actions.addStretch()
+            for action in (save_copy, open_evidence):
                 evidence_actions.addWidget(action)
 
             def select_reference(row):
@@ -958,7 +978,8 @@ class RecordDialog(QDialog):
                 save_copy.setEnabled(row >= 0)
 
             evidence.currentRowChanged.connect(select_reference)
-            evidence_actions.addStretch()
+            evidence.itemDoubleClicked.connect(lambda _: open_evidence.click())
+            evidence.setCurrentRow(0)
             layout.addLayout(evidence_actions)
             layout.addWidget(self.evidence_status)
             self.evidence_error = Details()
@@ -975,32 +996,34 @@ class RecordDialog(QDialog):
                 history_box.body.addWidget(entries)
                 layout.addWidget(history_box)
             self.add_notes(layout)
-        controls = QGridLayout()
+        controls = QHBoxLayout()
+        controls.setSpacing(SPACE)
         actions = []
         if reviewable and snapshot.state == DRAFT:
             finding = next((issue for issue in snapshot.exceptions if issue.id == key), None)
             if finding and finding.id not in acknowledged_ids(snapshot):
                 actions.append(button("Acknowledge gap…", lambda: self.acknowledge_finding(finding),
                                       primary=not attachment, role="yellow"))
-            if self.refs:
+            if self.refs and finding is None:
                 actions.append(button("Record review…",
                                       lambda: self.decide("review", "Record review")))
-                if attachment:
-                    actions.append(button("Request correction…",
-                                          lambda: self.decide("request_correction", "Request correction"), role="yellow"))
-        for index, action in enumerate(actions):
-            controls.addWidget(action, index // 2, index % 2, Qt.AlignmentFlag.AlignRight)
-        bottom = (len(actions) + 1) // 2
+            if self.refs and attachment:
+                actions.append(button("Request correction…",
+                                      lambda: self.decide("request_correction", "Request correction"), role="yellow"))
         exit_text = "Skip for now" if any(issue.id == key for issue in snapshot.exceptions) else "Close"
-        controls.addWidget(button(exit_text, self.reject), bottom, 0, Qt.AlignmentFlag.AlignLeft)
+        controls.addWidget(button(exit_text, self.reject))
+        controls.addStretch()
+        for action in actions:
+            controls.addWidget(action)
         if reviewable and attachment:
-            controls.addWidget(button(attachment, self.attach, primary=True, role="yellow", icon_name="paperclip"), bottom, 1,
-                               Qt.AlignmentFlag.AlignRight)
+            controls.addWidget(button(attachment, self.attach, primary=True, role="yellow", icon_name="paperclip"))
+        layout.addStretch()
         layout.addLayout(controls)
-        self.resize(min(760, parent.width() - 24) if parent else 760, 580)
+        height = 580 if hasattr(self, "note") else max(300, layout.sizeHint().height())
+        self.resize(min(760, parent.width() - 24) if parent else 760, height)
 
     def acknowledge_finding(self, finding):
-        decision = acknowledgement_dialog(self, finding)
+        decision = acknowledgement_dialog(self, finding, self.snapshot)
         if decision:
             self.operation = ("record_decision", decision)
             self.accept()
@@ -1009,7 +1032,6 @@ class RecordDialog(QDialog):
         load = getattr(self.coordinator, "draft_note", None)
         save = getattr(self.coordinator, "save_draft_note", None)
         if load is None or save is None:
-            layout.addWidget(label("Local draft notes are unavailable in this workspace.", muted=True))
             return
         self.note = QPlainTextEdit()
         self.note.setAccessibleName("Draft note")

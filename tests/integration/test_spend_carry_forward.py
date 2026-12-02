@@ -55,7 +55,7 @@ def test_unpaid_invoice_carries_forward_and_october_payment_only_reduces_payable
             october, (october_pdf, october_gl), gl_lines=october_payment, invoices=(october_invoice,),
         ),
     }
-    monkeypatch.setattr(intake, "load", lambda folder, scope: packets[scope])
+    monkeypatch.setattr(intake, "load", lambda folder, scope, **kwargs: packets[scope])
     database = tmp_path / "close.sqlite"
     coordinator = Coordinator(Workspace(database))
 

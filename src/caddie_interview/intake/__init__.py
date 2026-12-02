@@ -35,6 +35,7 @@ from ..contracts import (
     InvoiceLine,
     IntakeResult,
     Payable,
+    Progress,
     Scope,
     Source,
     SourceRef,
@@ -60,10 +61,13 @@ MONTH_NUMBERS = {
 }
 
 
-def load(folder: Path, scope: Scope) -> IntakeResult:
+def load(folder: Path, scope: Scope, *, progress: Progress | None = None) -> IntakeResult:
     folder = Path(folder)
     if not folder.is_dir():
         raise ValueError(f"Packet folder does not exist: {folder}")
+
+    if progress:
+        progress("Reading source files", 0, 0)
 
     sources: list[Source] = []
     exceptions: list[ExceptionItem] = []
@@ -80,31 +84,45 @@ def load(folder: Path, scope: Scope) -> IntakeResult:
     gl_workbook = next((source for source in sources if source.role == "gl"), None)
     tracking_workbook = next((source for source in sources if source.role == "tracking"), None)
 
+    bank_files = [s for s in sources if s.role == "statement"]
+    invoice_files = [s for s in sources if s.role == "invoice"]
+    contract_files = [s for s in sources if s.role == "contract"]
+    total = len(bank_files) + len(invoice_files) + len(contract_files) + bool(gl_workbook) + bool(tracking_workbook)
+    completed = 0
+
+    def checking(files, activity):
+        nonlocal completed
+        for source in files:
+            if progress:
+                progress(f"{activity} {Path(source.relative_path).name}", completed, total)
+            yield source
+            completed += 1
+
     gl_lines: list[GLLine] = []
     gl_openings: list[GLOpening] = []
-    if gl_workbook is not None:
+    for workbook in checking((gl_workbook,) if gl_workbook else (), "Reading ledger"):
         try:
-            gl_lines, gl_openings = _parse_gl(gl_workbook)
+            gl_lines, gl_openings = _parse_gl(workbook)
         except Exception as error:  # noqa: BLE001 - a bad file must not erase others
             exceptions.append(ExceptionItem(
-                "gl-unreadable", gl_workbook.id, "gl-unreadable",
+                "gl-unreadable", workbook.id, "gl-unreadable",
                 f"GL workbook could not be parsed: {error}",
-                (SourceRef(gl_workbook.id, "GL_Export_Sep2026.xlsx"),),
+                (SourceRef(workbook.id, "GL_Export_Sep2026.xlsx"),),
             ))
 
     opening_payables: list[Payable] = []
-    if tracking_workbook is not None:
+    for workbook in checking((tracking_workbook,) if tracking_workbook else (), "Reading tracker"):
         try:
-            opening_payables = _parse_opening_payables(tracking_workbook)
+            opening_payables = _parse_opening_payables(workbook)
         except Exception as error:  # noqa: BLE001
             exceptions.append(ExceptionItem(
-                "payables-unreadable", tracking_workbook.id, "payables-unreadable",
+                "payables-unreadable", workbook.id, "payables-unreadable",
                 f"Open payables sheet could not be parsed: {error}",
-                (SourceRef(tracking_workbook.id, "Open payables Aug 31"),),
+                (SourceRef(workbook.id, "Open payables Aug 31"),),
             ))
 
     statements: list[Statement] = []
-    for source in [s for s in sources if s.role == "statement"]:
+    for source in checking(bank_files, "Extracting bank statement"):
         statement, issue = _parse_statement(source, scope)
         if issue is not None:
             exceptions.append(issue)
@@ -112,7 +130,7 @@ def load(folder: Path, scope: Scope) -> IntakeResult:
             statements.append(statement)
 
     invoices: list[Invoice] = []
-    for source in [s for s in sources if s.role == "invoice"]:
+    for source in checking(invoice_files, "Extracting invoice"):
         invoice, issue = _parse_invoice(source, scope)
         if issue is not None:
             exceptions.append(issue)
@@ -146,7 +164,7 @@ def load(folder: Path, scope: Scope) -> IntakeResult:
                 ))
 
     contracts: list[ContractVersion] = []
-    for source in [s for s in sources if s.role == "contract"]:
+    for source in checking(contract_files, "Reading contract"):
         try:
             contracts.extend(_parse_contract(source, scope))
         except Exception as error:  # noqa: BLE001
@@ -155,6 +173,9 @@ def load(folder: Path, scope: Scope) -> IntakeResult:
                 f"Contract could not be parsed: {error}",
                 (SourceRef(source.id, "page 1"),),
             ))
+
+    if progress:
+        progress("Document checks finished", completed, total)
 
     return IntakeResult(
         scope=scope,

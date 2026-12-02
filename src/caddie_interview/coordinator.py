@@ -19,6 +19,7 @@ from .contracts import (
     Decision,
     ExportPaths,
     IntakeResult,
+    Progress,
     RegisterRow,
     Scope,
     Source,
@@ -34,13 +35,13 @@ class Coordinator:
     def __init__(self, workspace: Workspace):
         self.workspace = workspace
 
-    def run(self, folder: Path, scope: Scope) -> CloseSnapshot:
+    def run(self, folder: Path, scope: Scope, *, progress: Progress | None = None) -> CloseSnapshot:
         from .intake import load
 
         if not folder.is_dir():
             raise ValueError(f"Packet folder does not exist: {folder}")
         previous = self.workspace.latest(scope)
-        data = load(folder, scope)
+        data = load(folder, scope, progress=progress)
         if previous and any(decision.action == "attach_evidence" for decision in previous.decisions):
             saved = self.workspace.sources(scope, previous.revision_id)
             by_path = {source.relative_path: source for source in data.sources}
@@ -54,8 +55,8 @@ class Coordinator:
                 source = saved_by_ref.get((attached.source_id, attached.locator))
                 if source is not None:
                     by_path[source.relative_path] = source
-            data = _reload(tuple(by_path.values()), scope)
-        return self._check(data, previous, previous.decisions if previous else ())
+            data = _reload(tuple(by_path.values()), scope, progress)
+        return self._check(data, previous, previous.decisions if previous else (), progress)
 
     def review(self, scope: Scope) -> CloseSnapshot:
         snapshot = self.workspace.latest(scope)
@@ -63,7 +64,9 @@ class Coordinator:
             raise ValueError(f"No close for {scope.clinic_id} in {scope.period}")
         return snapshot
 
-    def attach_evidence(self, scope: Scope, item_id: str, file: Path) -> CloseSnapshot:
+    def attach_evidence(
+        self, scope: Scope, item_id: str, file: Path, *, progress: Progress | None = None,
+    ) -> CloseSnapshot:
         snapshot = self.review(scope)
         sources = self.workspace.sources(scope, snapshot.revision_id)
         subject, folder, relevant = _evidence_target(snapshot, sources, item_id)
@@ -91,10 +94,10 @@ class Coordinator:
             "bank_statements": "statement", "contracts": "contract", "invoices": "invoice",
         }[folder]
         active[path.as_posix()] = Source(digest, path.as_posix(), role, content)
-        data = _reload(tuple(active.values()), scope)
+        data = _reload(tuple(active.values()), scope, progress)
         if folder == "bank_statements":
             _require_complete_statement(data, snapshot.reconciliation.statements, subject, digest)
-        return self._check(data, snapshot, snapshot.decisions + (decision,))
+        return self._check(data, snapshot, snapshot.decisions + (decision,), progress)
 
     def record_decision(self, scope: Scope, decision: Decision) -> CloseSnapshot:
         snapshot = self.review(scope)
@@ -170,6 +173,7 @@ class Coordinator:
 
     def _check(
         self, data: IntakeResult, previous: CloseSnapshot | None, decisions: tuple[Decision, ...],
+        progress: Progress | None = None,
     ) -> CloseSnapshot:
         from .bank import reconcile
         from .spend import review
@@ -178,7 +182,11 @@ class Coordinator:
         if carry.prior_revision_id is not None:
             data = replace(data, opening_payables=())
         carry = replace(carry, decisions=tuple(dict.fromkeys(carry.decisions + decisions)))
+        if progress:
+            progress("Reconciling bank transactions with the ledger", 0, 0)
         bank = reconcile(data, carry.unresolved_items)
+        if progress:
+            progress("Checking invoices, payments, and contract rates", 0, 0)
         spend = review(data, bank, carry)
         stable_ids = _stable_register_ids(previous.register if previous else (), spend.register)
         issues = data.exceptions + bank.exceptions + spend.exceptions
@@ -224,13 +232,17 @@ class Coordinator:
             decisions=decisions,
             contracts=tuple(contracts.values()),
         )
+        if progress:
+            progress("Saving the checked draft to the workspace", 0, 0)
         self.workspace.save(snapshot, data.sources)
         return snapshot
 
 
-def _reload(sources: tuple[Source, ...], scope: Scope) -> IntakeResult:
+def _reload(sources: tuple[Source, ...], scope: Scope, progress: Progress | None) -> IntakeResult:
     from .intake import load
 
+    if progress:
+        progress("Preparing the packet with attached evidence", 0, 0)
     # Intake owns parsing, so give it a temporary packet with the same relative paths.
     with TemporaryDirectory(prefix="clinic-close-") as directory:
         folder = Path(directory)
@@ -241,7 +253,7 @@ def _reload(sources: tuple[Source, ...], scope: Scope) -> IntakeResult:
             target = folder / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.content)
-        return load(folder, scope)
+        return load(folder, scope, progress=progress)
 
 
 def _evidence_target(

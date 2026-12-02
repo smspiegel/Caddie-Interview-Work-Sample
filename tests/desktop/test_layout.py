@@ -207,7 +207,7 @@ def test_checks_failure_keeps_folder_and_can_retry(qt, tmp_path, monkeypatch):
     run = coordinator.run
     attempts = []
 
-    def flaky(folder, scope):
+    def flaky(folder, scope, *, progress=None):
         attempts.append(folder)
         if len(attempts) == 1:
             raise OSError("The source folder was temporarily unavailable.")
@@ -488,8 +488,8 @@ def test_invoice_gap_skip_then_acknowledge_preserves_unverified_claim(qt):
     def fill():
         dialog = qt.activeModalWidget()
         fields = dialog.findChildren(QLineEdit)
-        fields[0].setText("Dana")
-        fields[1].setText("Clearer copy requested")
+        assert len(fields) == 1
+        fields[0].setText("Clearer copy requested")
         next(b for b in dialog.findChildren(QPushButton) if b.text() == "Acknowledge gap").click()
 
     QTimer.singleShot(0, fill)
@@ -497,6 +497,7 @@ def test_invoice_gap_skip_then_acknowledge_preserves_unverified_claim(qt):
     wait_until(lambda: window.job is None)
     decision = coordinator.calls[-1][2]
     assert decision.subject_id == "oct:scan" and decision.action == "acknowledge"
+    assert decision.reviewer == "Dana"
     assert decision.reason == "Clearer copy requested"
     assert coordinator.snapshot.register[0].printed_gross.status == "unverified"
     page = window.pages.currentWidget().currentWidget()
@@ -574,3 +575,26 @@ def test_statement_extraction_checks_saved_rows_against_source(qt, tmp_path):
     ]
     from PySide6.QtPdfWidgets import QPdfView
     assert dialog.findChild(QPdfView).document().pageCount() == 1
+
+
+def test_selecting_bank_account_does_not_open_a_source_window(qt, tmp_path):
+    from caddie_interview.coordinator import Coordinator
+    from caddie_interview.desktop import CloseWindow
+    from caddie_interview.workspace import Workspace
+
+    snapshot, sources = october_close()
+    workspace = Workspace(tmp_path / "close.sqlite")
+    workspace.save(snapshot, sources)
+    window = CloseWindow(Coordinator(workspace), OCTOBER)
+    window.resize(1220, 790)
+    window.show()
+    try:
+        window.open_review_section(1, "2400")
+        qt.processEvents()
+        inspector = window.pages.currentWidget().currentWidget().inspector
+        assert any(b.text() == "Check extraction…" and b.isVisible()
+                   for b in inspector.findChildren(QPushButton))
+        assert not any(widget.isVisible() and isinstance(widget, QPushButton)
+                       and widget.text() == "Open source…" for widget in qt.topLevelWidgets())
+    finally:
+        window.close()

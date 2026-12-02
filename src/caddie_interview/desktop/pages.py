@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QHeaderView, QVBoxLayout,
 from ..contracts import DRAFT
 from .review import STATEMENT_INCOMPLETE_TITLE, Record, RecordList, claim_cells, coverage_text, review_counts
 from .ui_kit import (
-    GAP, SPACE, TIGHT, TONE_INK, Details, Disclosure, badge, button, heading, label, rule, scrolled, set_badge,
+    GAP, SPACE, TIGHT, TONE_INK, Details, Disclosure, FileLabel, badge, button, file_icon, heading, label, rule, scrolled, set_badge,
     set_cell_badge, status, status_label, table,
 )
 
@@ -133,6 +133,7 @@ class DocumentsPage(QWidget):
             rows.append((name if names[name] == 1 else ref.locator, evidence or "Source on file"))
         self.grid = table("Source files from the reviewed revision", ("File", "Evidence"), rows)
         for row, ref in enumerate(snapshot.intake_refs):
+            self.grid.item(row, 0).setIcon(file_icon(ref.locator))
             self.grid.item(row, 0).setToolTip(ref.locator)
             if coverage.get(ref.source_id, ("", ""))[1].startswith("Missing"):
                 self.grid.item(row, 1).setForeground(QColor(TONE_INK["warning"]))
@@ -193,8 +194,8 @@ class ExportPage(QWidget):
         self.folder = None
         self.open_folder = button("Open output folder", self.reveal_folder, icon_name="folder-open")
         self.open_folder.hide()
-        review_layout.addWidget(self.workbook)
-        review_layout.addWidget(self.pdf)
+        review_layout.addWidget(FileLabel(self.workbook, "close.xlsx"))
+        review_layout.addWidget(FileLabel(self.pdf, "report.pdf"))
         review_layout.addWidget(self.open_folder, alignment=Qt.AlignmentFlag.AlignRight)
         review_layout.addWidget(rule())
         review_layout.addWidget(heading("Evidence and sign-off"))

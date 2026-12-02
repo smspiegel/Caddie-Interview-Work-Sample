@@ -26,6 +26,8 @@
 
 ## Done
 
+- Preview cited Excel cells and record reason-only acknowledgments under the demo profile. See [REQ-12](REQUIREMENTS.md).
+- Show live document counts and check stages in the desktop. See [REQ-11](REQUIREMENTS.md).
 - Smoke-test the Desktop launcher with a raw November Lakeshore packet through Run checks, review, and draft export.
 - Rerun both close gates and the full suite after Intake and Spend adopt the printed HST rate claim. Verify Atlas AAH-04970 and Clearwater CDL-06120 in the September workbook.
 - Add the optional printed HST rate claim to the [shared invoice contract](docs/handoffs/CONTRACTS.md), with HST cents kept separately.

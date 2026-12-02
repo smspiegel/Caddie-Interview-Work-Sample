@@ -18,11 +18,11 @@ from PySide6.QtWidgets import (
 from ..contracts import DRAFT
 from .jobs import LocalJob
 from .pages import DocumentsPage, ExportPage
-from .review import FinalizeDialog, RecordDialog, choose_evidence, review_counts, review_tabs
+from .review import DEMO_REVIEWER, FinalizeDialog, RecordDialog, choose_evidence, review_counts, review_tabs
 from .settings import WorkspaceSettings
 from .ui_kit import (
     GAP, INSET, SPACE, TIGHT, Details, apply_theme, badge, busy_indicator, button, confirm, feedback_tone,
-    heading, label, refresh_style, rule, scrolled, set_badge, status, status_label,
+    heading, icon, label, refresh_style, rule, scrolled, set_badge, status, status_label,
 )
 
 
@@ -94,6 +94,17 @@ class CloseWindow(QMainWindow):
         top.addWidget(self.breadcrumb, 1)
         self.settings = button("Workspace settings…", self.open_settings)
         top.addWidget(self.settings)
+        person = QHBoxLayout()
+        person.setSpacing(SPACE)
+        avatar = label()
+        avatar.setObjectName("profileAvatar")
+        avatar.setFixedSize(28, 28)
+        avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        avatar.setPixmap(icon("user-round").pixmap(16, 16))
+        person.addWidget(avatar)
+        person.addWidget(label(DEMO_REVIEWER, strong=True))
+        top.addSpacing(SPACE)
+        top.addLayout(person)
         main.addLayout(top)
         stage = QWidget(objectName="stageHeader")
         # Its children reflow after the shell crosses the compact breakpoint.
@@ -269,8 +280,8 @@ class CloseWindow(QMainWindow):
                         return
                     folder = self.folder
                     self.start_job("Run checks",
-                                   lambda: self.coordinator.run(folder, self.scope),
-                                   self.checked_packet)
+                                   lambda progress: self.coordinator.run(folder, self.scope, progress=progress),
+                                   self.checked_packet, reports_progress=True)
                 elif self.snapshot:
                     self.start_job("Open saved close", lambda: self.coordinator.review(self.scope),
                                    self.show_snapshot)
@@ -342,19 +353,24 @@ class CloseWindow(QMainWindow):
                               reviewable=reviewable, facts=record.facts, issues=record.issues, details=record.details)
         if dialog.exec() and dialog.operation:
             operation, *args = dialog.operation
-            text = "Evidence applied. Checks rerun." if operation == "attach_evidence" else (
-                "Acknowledgment saved." if args[0].action == "acknowledge" else "Review saved."
-            )
-            self.start_job("Save record update",
-                           lambda: self.mutate(snapshot, operation, *args),
-                           lambda result: self.show_review_saved(result, text))
+            if operation == "attach_evidence":
+                self.apply_evidence(snapshot, *args)
+            else:
+                text = "Acknowledgment saved." if args[0].action == "acknowledge" else "Review saved."
+                self.start_job("Save record update",
+                               lambda: self.mutate(snapshot, operation, *args),
+                               lambda result: self.show_review_saved(result, text))
 
     def attach(self, record):
         snapshot = self.snapshot
         if file := choose_evidence(self, snapshot):
-            self.start_job("Apply supporting evidence",
-                           lambda: self.mutate(snapshot, "attach_evidence", record.attachment_target or record.key, file),
-                           lambda result: self.show_review_saved(result, "Evidence applied. Checks rerun."))
+            self.apply_evidence(snapshot, record.attachment_target or record.key, file)
+
+    def apply_evidence(self, snapshot, target, file):
+        self.start_job("Apply supporting evidence",
+                       lambda progress: self.mutate(snapshot, "attach_evidence", target, file, progress=progress),
+                       lambda result: self.show_review_saved(result, "Evidence applied. Checks rerun."),
+                       reports_progress=True)
 
     def save_acknowledgement(self, snapshot, decision):
         self.start_job("Save acknowledgment",
@@ -365,10 +381,10 @@ class CloseWindow(QMainWindow):
         self.show_snapshot(snapshot, step=step)
         self.show_feedback(text, "saved")
 
-    def mutate(self, snapshot, method, *args):
+    def mutate(self, snapshot, method, *args, **kwargs):
         if self.coordinator.review(snapshot.scope).revision_id != snapshot.revision_id:
             raise ValueError("The saved close changed. Resume it from Documents before applying this action.")
-        return getattr(self.coordinator, method)(snapshot.scope, *args)
+        return getattr(self.coordinator, method)(snapshot.scope, *args, **kwargs)
 
     def finalize(self):
         snapshot = self.snapshot
@@ -402,12 +418,25 @@ class CloseWindow(QMainWindow):
                                                            Path(destination)),
                            complete)
 
-    def start_job(self, message, operation, on_success):
-        job = LocalJob(message, operation, on_success, self)
+    def start_job(self, message, operation, on_success, reports_progress=False):
+        job = LocalJob(message, operation, on_success, self, reports_progress=reports_progress)
         self.job = job
         self.show_feedback(f"{message} in progress…", "working")
+        job.progress.connect(self.show_job_progress)
         job.finished.connect(self.job_finished)
         job.start()
+
+    @Slot(str, int, int)
+    def show_job_progress(self, message, completed, total):
+        if self.sender() is not self.job:
+            return
+        self.progress.setRange(0, total)
+        if total:
+            self.progress.setValue(completed)
+        text = f"{completed} of {total} documents checked · {message}" if total else message
+        # Progress updates can arrive quickly. Reserve announcements for job start, result, and errors.
+        self.status.show_activity(text)
+        self.progress.setAccessibleName(text)
 
     @Slot()
     def job_finished(self):
@@ -416,7 +445,7 @@ class CloseWindow(QMainWindow):
         self.update_controls()
         if job.error is not None:
             can_retry = isinstance(job.error, (OSError, OperationalError))
-            retry = (job.message, job.operation, job.on_success) if can_retry else None
+            retry = (job.message, job.operation, job.on_success, job.reports_progress) if can_retry else None
             guidance = "Try again or choose another source folder." if job.message == "Run checks" else (
                 "Try again or choose another export folder." if job.message == "Export workbook and PDF" else
                 "Try again when the workspace and source files are available."
@@ -429,6 +458,8 @@ class CloseWindow(QMainWindow):
         job.deleteLater()
 
     def show_feedback(self, text, tone="", *, retry=None, detail=""):
+        self.progress.setRange(0, 0)
+        self.progress.setAccessibleName(text if tone == "working" else "Working")
         self.progress.setVisible(tone == "working")
         self.failed_job = retry
         self.feedback.setVisible(bool(text))

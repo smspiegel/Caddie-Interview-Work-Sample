@@ -57,4 +57,6 @@ Spend uses the claim's value and status. The reason is for review. A missing cla
 | Exports | `export(snapshot: CloseSnapshot, destination: Path) -> ExportPaths`. Return `workbook: Path`, `pdf: Path`, and `revision_id: str`. Render both from the same snapshot. |
 | Coordinator | `run(folder, scope)`, `attach_evidence(scope, item_id, file)`, `record_decision(scope, decision)`, `finalize(scope, reviewer, acknowledged_ids)`, and `export(scope, revision_id, destination)`. Return a snapshot for each workflow operation and export paths for export. CLI and Qt share this interface. |
 
+Intake `load` and coordinator `run` and `attach_evidence` accept an optional `progress` callback. It receives the current activity, completed documents, and total documents in the current pass. A zero total identifies a stage with no measurable document count. The callback provides display feedback and does not change the saved revision.
+
 SQLite stores source bytes separately from immutable snapshots. Serialize structured revisions as UTF-8 JSON with `schema_version`, ISO date and timestamp strings, exact integer cents, decimal strings for unit inputs, arrays for tuples, and JSON `null` for unknowns. Persist reports by revision so reopening a finalized close for new evidence can create a new revision without changing the old output.

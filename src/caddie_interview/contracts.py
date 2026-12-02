@@ -4,9 +4,11 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Generic, Literal, TypeVar
+from typing import Callable, Generic, Literal, TypeVar
 
 T = TypeVar("T")
+# Current activity, completed documents, total documents. A zero total means an uncounted stage.
+Progress = Callable[[str, int, int], None]
 Verification = Literal["verified", "unverified"]
 CloseState = Literal["Draft", "Finalized", "Finalized with evidence exceptions"]
 DRAFT: CloseState = "Draft"

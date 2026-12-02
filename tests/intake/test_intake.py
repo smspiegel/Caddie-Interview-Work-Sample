@@ -335,3 +335,23 @@ def test_visible_other_tax_charge_with_unreadable_amount_is_flagged(tmp_path):
     assert invoice.other_tax.value is None
     assert invoice.other_tax.status == "unverified"
     assert "obscured" in invoice.other_tax.reason
+
+
+def test_intake_counts_documents_as_they_are_checked(tmp_path, monkeypatch):
+    from caddie_interview import intake
+
+    folder = tmp_path / "invoices"
+    folder.mkdir()
+    for name in ("first.pdf", "second.pdf"):
+        (folder / name).write_bytes(b"fixture")
+    (tmp_path / "notes.txt").write_text("Context only")
+    events = []
+
+    def parse(source, scope):
+        done = 0 if source.relative_path.endswith("first.pdf") else 1
+        assert events[-1] == (f"Extracting invoice {Path(source.relative_path).name}", done, 2)
+        return None, None
+
+    monkeypatch.setattr(intake, "_parse_invoice", parse)
+    intake.load(tmp_path, SCOPE, progress=lambda *event: events.append(event))
+    assert events[-1] == ("Document checks finished", 2, 2)

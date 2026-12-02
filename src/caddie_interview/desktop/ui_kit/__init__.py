@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QHeaderView,
+    QHBoxLayout,
     QLabel,
     QMessageBox,
     QProgressBar,
@@ -42,33 +43,31 @@ TIGHT, SPACE, GAP, INSET = 4, 8, 16, 24
 TONE_INK = {"warning": "#735018", "error": "#A12836", "saved": "#246045", "working": "#344A68"}
 TONE_FILL = {"warning": "#FFF2D7", "error": "#FDEBED", "saved": "#E9F5EE", "working": "#E8EFFB"}
 
-# Strong fill, supporting tint, edge, and text on the strong fill.
+# Strong fill, supporting tint, and text on the strong fill.
 ACTION_COLORS = {
-    "blue": ("#23467D", "#DCE8F9", "#B9CBE4", SURFACE),
-    "green": ("#216047", "#D9EBE0", "#B8D3C5", SURFACE),
-    "yellow": ("#EAC46B", "#F7E7C0", "#DDC38D", "#382809"),
-    "red": ("#972C3D", "#F3DCE3", "#DDBAC6", SURFACE),
+    "blue": ("#23467D", "#DCE8F9", SURFACE),
+    "green": ("#216047", "#D9EBE0", SURFACE),
+    "yellow": ("#EAC46B", "#F7E7C0", "#382809"),
+    "red": ("#972C3D", "#F3DCE3", SURFACE),
 }
 
 
 def action_styles():
     rules = []
-    for role, (fill, tint, edge, text) in ACTION_COLORS.items():
+    for role, (fill, tint, text) in ACTION_COLORS.items():
         base = f'QPushButton[actionRole="{role}"]'
-        for selector, color, foreground, outline in (
-            (base, tint, INK, edge),
-            (f'{base}[primary="true"]', fill, text, "transparent"),
-            (f'{base}[chip="true"]:checked', "#BCD3F3", ACCENT, "#9EB9DD"),
+        for selector, color, foreground in (
+            (base, tint, INK),
+            (f'{base}[primary="true"]', fill, text),
+            (f'{base}[chip="true"]:checked', "#BCD3F3", ACCENT),
         ):
             for state, depth in (("", 100), (":hover", 103), (":pressed", 110)):
                 top = QColor(color).darker(depth).name()
                 bottom = QColor(top).darker(102 if state == ":pressed" else 107).name()
                 rules.append(
-                    f'{selector}{state}:enabled {{ color: {foreground}; border-color: {outline}; '
+                    f'{selector}{state}:enabled {{ color: {foreground}; '
                     f'background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {top}, stop:1 {bottom}); }}'
                 )
-                focus = "#9DCDFF" if '[primary' in selector and role != "yellow" else FOCUS
-                rules.append(f'{selector}{state}:enabled:focus {{ border-color: {focus}; }}')
     return "\n".join(rules)
 
 
@@ -80,8 +79,10 @@ QWidget#sidebar[compact="true"] { border-right: none; border-bottom: 1px solid $
 QWidget[paper="true"], QWidget#inspectorBody { background: $surface; border-radius: ${panel_radius}px; }
 QWidget[feedbackTone="error"] { background: $error_fill; border-radius: ${control_radius}px; }
 QFrame#rule { background: $divider; border: none; }
-QScrollArea { border: none; background: transparent; }
-QLabel#sourcePreview { background: $canvas; border: 1px solid $divider; border-radius: ${control_radius}px; }
+QAbstractScrollArea { border: none; }
+QScrollArea { background: transparent; }
+QLabel#profileAvatar { background: $selection; border-radius: 14px; }
+QLabel#sourcePreview { background: $canvas; border-radius: ${control_radius}px; }
 QLabel[muted="true"] { color: $muted; }
 QLabel[tone="error"] { color: $ink; }
 QLabel[tone="saved"] { color: $ink; }
@@ -90,11 +91,13 @@ QLabel[tone="working"] { color: $working; }
 QLabel[badge="true"] { color: $muted; }
 QLabel[badge="true"][tone="warning"], QLabel[badge="true"][tone="saved"],
 QLabel[badge="true"][tone="error"], QLabel[badge="true"][tone="working"] { color: $ink; }
-QPushButton, QLineEdit, QPlainTextEdit, QComboBox, QTableWidget, QListWidget {
+QPushButton, QLineEdit, QComboBox {
     background: $surface; border: 2px solid transparent;
     border-radius: ${control_radius}px; selection-background-color: $selection; selection-color: $ink;
 }
-QPushButton, QLineEdit, QPlainTextEdit, QComboBox, QListWidget { border-color: $border; }
+QPlainTextEdit, QTableWidget, QListWidget {
+    background: $surface; selection-background-color: $selection; selection-color: $ink;
+}
 QPushButton { border-color: transparent; padding: 7px 14px; min-height: 22px; }
 QPushButton[chip="true"] { border-radius: ${pill_radius}px; padding: 4px 12px; }
 $buttons
@@ -105,7 +108,6 @@ QPushButton[actionRole="disclosure"] {
 QPushButton[actionRole="disclosure"]:hover { background: $selection; color: $ink; }
 QPushButton[actionRole="disclosure"]:pressed { background: #D4E2F4; }
 QPushButton[actionRole="disclosure"]:checked { background: $selection; color: $accent; }
-QPushButton[actionRole="disclosure"]:focus { border-color: $focus; }
 QPushButton[actionRole="disclosure"][inline="true"] { background: transparent; padding: 3px 6px; }
 QPushButton[actionRole="disclosure"][inline="true"]:hover,
 QPushButton[actionRole="disclosure"][inline="true"]:checked { background: $quiet_hover; }
@@ -114,29 +116,31 @@ QPushButton[nav="true"] { text-align: left; background: transparent; border-colo
 QPushButton[nav="true"]:hover { background: $quiet_hover; }
 QPushButton[nav="true"]:checked { background: $selection; color: $accent; }
 QPushButton:disabled, QPushButton[primary="true"]:disabled, QPushButton[nav="true"]:disabled {
-    background: $quiet_hover; color: $muted; border-color: $divider;
+    background: $quiet_hover; color: $muted;
 }
 QPushButton[nav="true"]:disabled { background: transparent; border-color: transparent; }
-QPushButton[nav="true"]:focus { border-color: $focus; }
+QPushButton:focus { text-decoration: underline; }
 QProgressBar { background: $quiet_hover; border: 1px solid $border; border-radius: 3px; min-height: 6px; max-height: 6px; }
 QProgressBar::chunk { background: $accent; border-radius: 2px; }
 QLineEdit, QPlainTextEdit, QComboBox { padding: 5px 8px; }
 QLineEdit { placeholder-text-color: $muted; }
 QComboBox::drop-down { width: 24px; border: 0; }
 QComboBox::down-arrow { image: none; }
-QComboBox:hover { border-color: $accent; }
+QComboBox:hover { background: $quiet_hover; }
 QHeaderView::section {
     background: $canvas; color: $ink; font-weight: 600; border: 0;
     border-bottom: 1px solid $divider; padding: 7px 8px;
 }
+QTableWidget#workbookEvidence QTableCornerButton::section { background: $canvas; border: none; }
 QTableWidget::item { padding: 4px 8px; border-bottom: 1px solid $divider; }
 QTabWidget::pane { border: 0; border-top: 1px solid $divider; }
 QTabWidget::tab-bar { alignment: left; }
 QTabBar::tab { background: transparent; padding: 6px 14px; border: 2px solid transparent; border-radius: ${control_radius}px; }
 QTabBar::tab:hover { background: $quiet_hover; }
 QTabBar::tab:selected { background: $selection; color: $accent; }
-QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QListWidget:focus,
-QTableWidget:focus, QTabBar::tab:focus, QCheckBox:focus { border: 2px solid $focus; }
+QLineEdit:focus, QComboBox:focus, QTabBar::tab:focus, QCheckBox:focus { border: 2px solid $focus; }
+QPlainTextEdit:focus { background: $quiet_hover; }
+QTableWidget:focus, QListWidget:focus { selection-background-color: #BCD3F3; }
 QCheckBox { border: 2px solid transparent; }
 """).substitute(
     buttons=action_styles(), canvas=CANVAS, surface=SURFACE, ink=INK, muted=MUTED, border=BORDER, divider=DIVIDER,
@@ -226,6 +230,24 @@ def scrolled(widget):
 
 
 class StatusLabel(QLabel):
+    def __init__(self):
+        super().__init__()
+        self.activity = ""
+        self.dots = 0
+        self.activity_timer = QTimer(self, interval=450)
+        self.activity_timer.timeout.connect(self.tick_activity)
+
+    def show_activity(self, text):
+        self.activity = text.rstrip(".…")
+        if not self.activity_timer.isActive():
+            self.dots = 1
+            self.activity_timer.start()
+        self.setText(self.activity + "." * self.dots)
+
+    def tick_activity(self):
+        self.dots = self.dots % 3 + 1
+        self.setText(self.activity + "." * self.dots)
+
     def paintEvent(self, event):
         super().paintEvent(event)
         tone = self.property("tone")
@@ -277,14 +299,51 @@ def icon(name, color=MUTED):
     return QIcon(image)
 
 
+FILE_ICONS = {
+    ".pdf": "file-text",
+    **dict.fromkeys((".bmp", ".gif", ".heic", ".jpeg", ".jpg", ".png", ".svg", ".tif", ".tiff", ".webp"), "file-image"),
+    **dict.fromkeys((".csv", ".ods", ".tsv", ".xls", ".xlsb", ".xlsm", ".xlsx"), "sheet"),
+    **dict.fromkeys((".md", ".markdown", ".html", ".json", ".xml"), "file-code"),
+    **dict.fromkeys((".doc", ".docx", ".log", ".odt", ".rtf", ".txt"), "file-type"),
+    **dict.fromkeys((".eml", ".mbox", ".msg"), "mail"),
+    **dict.fromkeys((".7z", ".gz", ".tar", ".zip"), "file-archive"),
+}
+
+
+def file_icon(path):
+    return icon(FILE_ICONS.get(Path(path).suffix.lower(), "file"))
+
+
+class FileLabel(QWidget):
+    def __init__(self, text_widget, path=""):
+        super().__init__()
+        self.mark = QLabel()
+        self.mark.setFixedSize(16, 18)
+        self.mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SPACE)
+        layout.addWidget(self.mark, alignment=Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(text_widget, 1)
+        self.set_path(path)
+
+    def set_path(self, path):
+        self.mark.setPixmap(file_icon(path).pixmap(16, 16))
+
+
 def status_label():
     return configure_label(StatusLabel())
 
 
 def status(widget, text, tone=""):
     changed = text != widget.text()
-    widget.setText(text)
     widget.setProperty("tone", tone)
+    if isinstance(widget, StatusLabel) and tone == "working":
+        widget.show_activity(text)
+    else:
+        if isinstance(widget, StatusLabel):
+            widget.activity_timer.stop()
+        widget.setText(text)
     if isinstance(widget, StatusLabel):
         widget.setContentsMargins(22 if text and tone in TONE_INK and tone != "warning" else 0, 0, 0, 0)
     refresh_style(widget)
@@ -412,13 +471,14 @@ class Details(Disclosure):
         self.setVisible(bool(text))
 
 
-def dialog_layout(dialog, title, description=""):
+def dialog_layout(dialog, title, description="", *, file_path=None):
     apply_theme(dialog)
     dialog.setWindowTitle(title)
     layout = QVBoxLayout(dialog)
     layout.setContentsMargins(INSET, INSET, INSET, INSET)
     layout.setSpacing(GAP)
-    layout.addWidget(heading(title))
+    title_widget = heading(title)
+    layout.addWidget(FileLabel(title_widget, file_path) if file_path else title_widget)
     if description:
         layout.addWidget(label(description, muted=True))
     layout.addWidget(rule())

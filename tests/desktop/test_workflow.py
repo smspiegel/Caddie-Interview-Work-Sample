@@ -30,7 +30,7 @@ class FixtureCoordinator:
     def latest(self, scope):
         return self.snapshot
 
-    def run(self, folder, scope):
+    def run(self, folder, scope, *, progress=None):
         self.calls.append(("run", folder, scope))
         return self.snapshot
 
@@ -52,7 +52,7 @@ class FixtureCoordinator:
                                 decisions=self.snapshot.decisions + (decision,))
         return self.snapshot
 
-    def attach_evidence(self, scope, item_id, file):
+    def attach_evidence(self, scope, item_id, file, *, progress=None):
         self.calls.append(("attach", scope, item_id, file))
         self.snapshot = replace(self.snapshot, revision_id="updated", exceptions=())
         return self.snapshot
@@ -163,8 +163,12 @@ def test_keyboard_folder_flow_and_scaled_text(qt, tmp_path, monkeypatch, request
     window.activateWindow()
     window.primary.setFocus()
     wait_until(window.primary.hasFocus)
-    rendered = window.primary.grab().toImage()
-    assert rendered.pixelColor(rendered.width() // 2, 0).name() == "#9dcdff"
+    focused = window.primary.grab().toImage()
+    window.primary.clearFocus()
+    unfocused = window.primary.grab().toImage()
+    assert focused != unfocused
+    assert focused.pixelColor(focused.width() // 2, 0) == unfocused.pixelColor(unfocused.width() // 2, 0)
+    window.primary.setFocus()
     assert window.primary.font().pointSize() == 20
     assert window.primary.sizeHint().height() >= window.primary.fontMetrics().height()
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))
@@ -317,7 +321,7 @@ def test_can_open_stored_pdf_evidence_without_exporting_a_copy(qt, tmp_path):
     dialog.show()
     dialog.findChild(QListWidget).setCurrentRow(0)
     view = next(button for button in dialog.findChildren(QPushButton)
-                if button.text() == "Open selected evidence")
+                if button.text() == "Preview evidence")
     observed = []
 
     def inspect_pdf():
@@ -371,4 +375,52 @@ def test_workspace_settings_only_restores_after_confirmation(qt, tmp_path, monke
     dialog.restore()
     wait_until(lambda: dialog.job is None)
     assert Workspace(restored).latest(SCOPE) == workspace.latest(SCOPE) == snapshot
+    dialog.close()
+
+
+def test_workbook_evidence_opens_at_cited_row_and_cell(qt, tmp_path):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QPushButton, QTableWidget
+    from openpyxl import Workbook
+
+    from caddie_interview.coordinator import Coordinator
+    from caddie_interview.desktop.review import RecordDialog
+    from caddie_interview.workspace import Workspace
+
+    workbook = Workbook()
+    sheet = workbook.create_sheet("General ledger")
+    sheet["A188"] = "Bank transfer"
+    sheet["D188"] = 4180
+    file = tmp_path / "ledger.xlsx"
+    workbook.save(file)
+    stored = source("ledger.xlsx", "gl", file.read_bytes())
+    file.unlink()
+    ref = SourceRef(stored.id, "'General ledger'!$D$188")
+    finding = replace(ISSUE, refs=(ref,))
+    snapshot = revision(intake_refs=(SourceRef(stored.id, stored.relative_path),), exceptions=(finding,))
+    workspace = Workspace(tmp_path / "workspace.sqlite")
+    workspace.save(snapshot, (stored,))
+    dialog = RecordDialog(Coordinator(workspace), snapshot, finding.id, "Bank transfer", (ref,))
+    dialog.show()
+    actions = {b.text(): b for b in dialog.findChildren(QPushButton)}
+    assert "Record review…" not in actions
+    assert "Save evidence copy…" in actions
+    observed = []
+
+    def inspect():
+        preview = qt.activeModalWidget()
+        grid = preview.findChild(QTableWidget, "workbookEvidence")
+        cell = grid.currentItem()
+        assert grid.viewport().rect().contains(grid.visualItemRect(cell).center())
+        observed.extend((grid.verticalHeaderItem(cell.row()).text(),
+                         grid.horizontalHeaderItem(cell.column()).text(), cell.text(),
+                         grid.item(cell.row(), 0).text(), grid.editTriggers()))
+        preview.accept()
+
+    def inspect_after_layout():
+        QTimer.singleShot(0, inspect)
+
+    QTimer.singleShot(0, inspect_after_layout)
+    actions["Preview evidence"].click()
+    assert observed == ["188", "D", "4180", "Bank transfer", QTableWidget.EditTrigger.NoEditTriggers]
     dialog.close()

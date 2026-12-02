@@ -140,7 +140,8 @@ class WorkspaceSettings(QDialog):
                 self.failed_job = (job.message, job.operation, job.on_success)
                 self.retry.show()
                 self.retry.setFocus()
-        job.deleteLater()
+        job.wait()
+        job.setParent(None)
 
     def retry_job(self):
         if self.failed_job:

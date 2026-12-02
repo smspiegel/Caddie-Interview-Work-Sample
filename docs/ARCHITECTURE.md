@@ -25,6 +25,8 @@ Use one SQLite database per workspace, shared across months and scoped by clinic
 
 Workflows pass record IDs and results through the local database. A new month reuses approved contract versions and carries forward open payables and outstanding reconciliation items from the prior saved close, with links to their origin. Unreviewed prior-period items stay visible as exceptions. On the first run, the prior-payables workbook provides the opening list. Draft notes and in-progress corrections are saved locally. Applying a correction, recording a review decision, and finalizing a report each require an explicit action.
 
+Each revision has an active packet for reprocessing. Carried references resolve source bytes by content hash across the workspace, so an agreement can remain traceable through later closes without being imported again.
+
 For the pilot, assume one operator uses a workspace at a time. A recorded reviewer name supports the audit trail. Verifying identities independently would be a separate design choice.
 
 ## Backup and recovery

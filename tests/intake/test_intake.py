@@ -1,0 +1,141 @@
+"""Intake parsing tests for the Lakeshore September packet."""
+
+from datetime import date
+from pathlib import Path
+
+from caddie_interview.contracts import Scope
+
+PACKET = Path(__file__).resolve().parents[2] / "September_2026_Lakeshore"
+SCOPE = Scope("lakeshore", "2026-09")
+
+
+def _result():
+    from caddie_interview.intake import load
+
+    return load(PACKET, SCOPE)
+
+
+def test_operating_statement_parses_visible_pages_rows_and_declared_count():
+    result = _result()
+    operating = next(item for item in result.statements if item.account_code == "1000")
+    assert operating.period_start == date(2026, 9, 1)
+    assert operating.period_end == date(2026, 9, 30)
+    assert operating.observed_pages == (1, 2, 4)
+    assert operating.declared_page_count == 4
+    assert len(operating.rows) == 53
+    assert operating.declared_transaction_count == 73
+    assert operating.opening_balance.value == 6_184_217
+    assert operating.closing_balance.value == 4_716_595
+    assert operating.summary_deposits_cents == 18_145_159
+    assert operating.summary_withdrawals_cents == 19_612_781
+    assert operating.source.locator == "bank_statements/Kestrel_Operating_100-4471-882_Sep2026.pdf"
+
+
+def test_scanned_payroll_statement_parses_from_scan():
+    result = _result()
+    payroll = next(item for item in result.statements if item.account_code == "1010")
+    assert payroll.period_start == date(2026, 9, 1)
+    assert payroll.period_end == date(2026, 9, 30)
+    assert payroll.observed_pages == (1,)
+    assert len(payroll.rows) == 5
+    assert payroll.declared_transaction_count == 5
+    assert payroll.closing_balance.value == 2_442_546
+    assert payroll.opening_balance.value == 2_195_000
+
+
+def test_opening_balances_and_gl_rows_are_parsed_from_the_ledger():
+    result = _result()
+    openings = {item.account_code: item for item in result.gl_openings}
+    assert openings["1000"].balance.value == 6_184_217
+    assert openings["1000"].date == date(2026, 9, 1)
+    assert openings["1010"].balance.value == 2_195_000
+
+    ledger = next(source for source in result.sources if source.role == "gl")
+    assert ledger.relative_path == "GL_Export_Sep2026.xlsx"
+    assert result.gl_lines
+    qf = [line for line in result.gl_lines if line.counterparty == "QF Plumbing" and line.debit_cents == 127_500]
+    assert qf, "QF Plumbing GL record should be available without an invoice"
+    assert qf[0].source.source_id == ledger.id
+
+
+def test_august_open_payables_are_loaded_as_first_run_input():
+    result = _result()
+    assert len(result.opening_payables) == 9
+    lakeshore_hydro = next(payable for payable in result.opening_payables if payable.invoice_number == "LH-02507")
+    assert lakeshore_hydro.vendor == "Lakeshore Hydro"
+    assert lakeshore_hydro.invoice_date == date(2026, 8, 14)
+    assert lakeshore_hydro.due_date == date(2026, 9, 13)
+    assert lakeshore_hydro.outstanding_cents == 168_606
+    assert all(payable.source.source_id for payable in result.opening_payables)
+
+
+def test_clearwater_cdl_06120_keeps_lines_with_obscured_totals():
+    result = _result()
+    invoice = next(item for item in result.invoices if item.invoice_number == "CDL-06120")
+    assert invoice.vendor == "Clearwater Diagnostics Lab"
+    assert invoice.invoice_date == date(2026, 9, 8)
+    assert len(invoice.lines) == 4
+    assert sum(line.amount_cents for line in invoice.lines) == 211_050
+    assert invoice.subtotal.status == "unverified"
+    assert invoice.gross_total.status == "unverified"
+    assert invoice.gross_total.value is None
+    assert invoice.gross_total.reason
+
+
+def test_contracts_parse_signed_agreement_and_amendment_as_distinct_versions():
+    result = _result()
+    by_agreement = {}
+    for version in result.contracts:
+        by_agreement.setdefault(version.agreement_id, []).append(version)
+
+    brightline = by_agreement["agreement:brightline-equipment-leasing"]
+    assert len(brightline) == 1
+    assert brightline[0].rate_cents == 114_000
+    assert brightline[0].approval_status == "approved"
+
+    lakeshore = by_agreement["agreement:lakeshore-property-holdings"]
+    assert len(lakeshore) == 2
+    amendment = next(item for item in lakeshore if item.rate_cents == 620_000)
+    assert amendment.effective_date == date(2026, 7, 1)
+    assert amendment.predecessor_version_id == next(item for item in lakeshore if item.rate_cents == 600_000).version_id
+
+    pawprint = by_agreement["agreement:pawprint-practice-software-ltd"]
+    assert len(pawprint) == 2
+    amendment = next(item for item in pawprint if item.rate_cents == 162_000)
+    assert amendment.effective_date == date(2026, 9, 1)
+
+    medwaste = by_agreement["agreement:medwaste-solutions-canada"]
+    assert len(medwaste) == 1
+    assert medwaste[0].rate_cents == 38_500
+
+
+def test_operating_label_with_unexpected_account_number_is_not_mapped(tmp_path):
+    from caddie_interview.contracts import Scope
+    from caddie_interview.intake import load
+
+    packet = tmp_path / "packet"
+    (packet / "bank_statements").mkdir(parents=True)
+    _write_operating_fixture(packet / "bank_statements" / "Operating_wrong.pdf", "100-4471-999")
+    result = load(packet, Scope("lakeshore", "2026-09"))
+
+    statement = result.statements[0]
+    assert statement.account_code != "1000"
+    assert any("account" in item.message.lower() for item in result.exceptions)
+
+
+def _write_operating_fixture(path, account_number):
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+
+    page = canvas.Canvas(str(path), pagesize=letter)
+    page.drawString(72, 720, "Kestrel Commercial Bank")
+    page.drawString(72, 700, "Harbourline Veterinary Group Inc.")
+    page.drawString(72, 680, f"Operating account {account_number}")
+    page.drawString(72, 660, "Statement period: September 1 to September 30, 2026")
+    page.drawString(72, 640, "Page 1 of 1")
+    page.drawString(72, 620, "Opening balance $10,000.00")
+    page.drawString(72, 600, "Date    Description      Withdrawals   Deposits   Balance")
+    page.drawString(72, 580, "Sep 01  EFT PAYMENT X     1,000.00          9,000.00")
+    page.drawString(72, 560, "Closing balance $9,000.00")
+    page.drawString(72, 540, "Total withdrawals: $1,000.00    Total deposits: $0.00    Number of items: 1")
+    page.save()

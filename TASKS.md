@@ -21,6 +21,7 @@
 
 ## Done
 
+- Resolve carried contract evidence by source ID across three periods while preserving each revision's active packet. See the [Workspace contract](docs/handoffs/CONTRACTS.md#public-entry-points).
 - Review both screen mockup passes and record what to keep, disclose on demand, or defer. See [mockup review](docs/MOCKUP-REVIEW.md).
 - Test opening balance extraction against the September GL and verify both amounts against the bank statements.
 - Compare September card settlements and branch deposits with the supplied operating statement and document the findings in [Architecture](docs/ARCHITECTURE.md).

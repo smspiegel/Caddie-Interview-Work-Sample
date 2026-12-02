@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import IntEnum
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from typing import Callable
@@ -135,6 +136,13 @@ class Record:
     statement: Statement | None = None
 
 
+class ReviewSection(IntEnum):
+    BANK = 0
+    INVOICES = 1
+    CONTRACTS = 2
+    FINDINGS = 3
+
+
 def review_tabs(snapshot, coordinator, inspect, attach):
     tabs = QTabWidget()
     invoice_names = {
@@ -186,12 +194,6 @@ def review_tabs(snapshot, coordinator, inspect, attach):
         return Record(issue.id, f"{name}\n{title}" if name else title, issue.refs,
                       attachment=attachment, attachment_target=row.id if row and row.id != issue.subject_id else None,
                       findings=(issue,), details=details)
-
-    exception_records = [exception_record(issue) for issue in issues]
-    add("Exceptions", ("Exception", "Review status"),
-        [(r.title, "Acknowledged" if i.id in acknowledged else "Outstanding")
-         for i, r in zip(issues, exception_records, strict=True)],
-        exception_records, empty="No evidence exceptions. Continue to review and export.", inline=False)
 
     rows, records = [], []
     for code in dict.fromkeys((*coverages, *statements)):
@@ -266,6 +268,14 @@ def review_tabs(snapshot, coordinator, inspect, attach):
                               findings=contract_issues))
     add("Contracts", ("Vendor", "Approved rate", "Review status"), rows, records, (1,),
         empty="No contract comparisons were reported for this revision.")
+    exception_records = [exception_record(issue) for issue in issues]
+    add("Exceptions", ("Exception", "Review status"),
+        [(r.title, "Acknowledged" if i.id in acknowledged else "Outstanding")
+         for i, r in zip(issues, exception_records, strict=True)],
+        exception_records, empty="No evidence exceptions. Continue to export.", inline=False)
+
+    tabs.setTabText(ReviewSection.FINDINGS, "Findings")
+    tabs.tabBar().hide()
     return tabs
 
 
@@ -313,6 +323,8 @@ class RecordList(QWidget):
 
         self.grid = table(name, columns, rows, amounts, fit=True)
         self.grid.setMinimumWidth(210)
+        if name == "Bank":
+            self.grid.setMinimumHeight(min(160, self.grid.maximumHeight()))
         self.attention = tuple(bool(record.issues) or row[-1] == "Outstanding"
                                for row, record in zip(rows, records, strict=True))
         for index, row in enumerate(rows):

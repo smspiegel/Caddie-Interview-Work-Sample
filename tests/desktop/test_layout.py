@@ -104,7 +104,7 @@ def test_second_month_documents_show_files_and_coverage_after_checks(qt, tmp_pat
     entries = " ".join(found.item(r, c).text() for r in range(found.rowCount()) for c in range(found.columnCount()))
     assert "oct-operating.pdf" in entries and "oct-harbor.pdf" in entries
     assert "8 of 12" in entries and "Missing page 2" in entries
-    assert window.primary.text() == "Review exceptions"
+    assert window.primary.text() == "Review bank"
     window.close()
 
 
@@ -123,7 +123,7 @@ def test_second_month_selected_record_and_clean_section(qt):
     window.primary.click()
     wait_until(lambda: window.job is None)
     tabs = window.pages.currentWidget()
-    tabs.setCurrentIndex(2)
+    tabs.setCurrentIndex(1)
     page = tabs.currentWidget()
     grid = page.findChild(QTableWidget)
     grid.setCurrentCell(0, 0)
@@ -171,7 +171,7 @@ def test_second_month_export_counts_acknowledged_gaps_and_uses_one_destination(q
     window.show()
     window.primary.click()
     wait_until(lambda: window.job is None)
-    window.primary.click()
+    window.export_nav.click()
     review = window.pages.currentWidget()
     summary = texts(review)
     assert "Ready to save" in summary
@@ -234,7 +234,7 @@ def test_checks_failure_keeps_folder_and_can_retry(qt, tmp_path, monkeypatch):
     assert window.status.width() >= window.status.fontMetrics().horizontalAdvance("Run checks failed.")
     retry.click()
     wait_until(lambda: window.job is None)
-    assert window.primary.text() == "Review exceptions"
+    assert window.primary.text() == "Review bank"
     assert window.status.property("tone") == "saved"
     assert not retry.isVisible()
     assert attempts == [tmp_path, tmp_path]
@@ -266,7 +266,7 @@ def test_typography_roles_match_across_desktop_pages(qt, point_size):
         window.primary.click()
         wait_until(lambda: window.job is None)
         tabs = window.pages.widget(1)
-        tabs.setCurrentIndex(2)
+        tabs.setCurrentIndex(1)
         grid = tabs.currentWidget().findChild(QTableWidget)
         grid.setCurrentCell(0, 0)
         qt.processEvents()
@@ -278,7 +278,7 @@ def test_typography_roles_match_across_desktop_pages(qt, point_size):
                            if x.isVisible() and x.property("typeRole") == "section"]
         assert len(record_headings) >= 3
         assert {x.font().pointSizeF() for x in record_headings} == {section_size}
-        window.primary.click()
+        window.export_nav.click()
         qt.processEvents()
         sections = [x for x in window.export_page.findChildren(QLabel)
                     if x.isVisible() and x.property("typeRole") == "section"]
@@ -329,7 +329,7 @@ def test_invoice_discrepancy_offers_payment_review_and_shows_calculated_gross(qt
     window.primary.click()
     wait_until(lambda: window.job is None)
     tabs = window.pages.currentWidget()
-    tabs.setCurrentIndex(2)
+    tabs.setCurrentIndex(1)
     page = tabs.currentWidget()
     page.findChild(QTableWidget).setCurrentCell(0, 0)
     qt.processEvents()
@@ -362,7 +362,7 @@ def test_complete_statement_with_reconciliation_gap_offers_review(qt):
     window.primary.click()
     wait_until(lambda: window.job is None)
     tabs = window.pages.currentWidget()
-    tabs.setCurrentIndex(1)
+    tabs.setCurrentIndex(0)
     page = tabs.currentWidget()
     page.findChild(QTableWidget).setCurrentCell(0, 0)
     qt.processEvents()
@@ -394,7 +394,7 @@ def test_documents_leads_with_follow_up_and_discloses_inventory(qt):
                          if button.text() == "Review statement")
         follow_up.click()
         tabs = window.pages.currentWidget()
-        assert tabs.currentIndex() == 1
+        assert tabs.currentIndex() == 0
         assert tabs.currentWidget().selection_key() == "2400"
     finally:
         window.close()
@@ -419,7 +419,7 @@ def test_large_text_compact_invoice_switch_keeps_the_record_action_visible(qt, r
         window.primary.click()
         wait_until(lambda: window.job is None)
         tabs = window.pages.currentWidget()
-        tabs.setCurrentIndex(2)
+        tabs.setCurrentIndex(1)
         page = tabs.currentWidget()
         page.grid.setCurrentCell(0, 0)
         page.opener.click()
@@ -474,7 +474,7 @@ def test_invoice_gap_skip_then_acknowledge_preserves_unverified_claim(qt):
     window.primary.click()
     wait_until(lambda: window.job is None)
     tabs = window.pages.currentWidget()
-    tabs.setCurrentIndex(2)
+    tabs.setCurrentIndex(1)
     page = tabs.currentWidget()
     page.select_record("bill:17")
     qt.processEvents()
@@ -589,7 +589,7 @@ def test_selecting_bank_account_does_not_open_a_source_window(qt, tmp_path):
     window.resize(1220, 790)
     window.show()
     try:
-        window.open_review_section(1, "2400")
+        window.open_review_section(0, "2400")
         qt.processEvents()
         inspector = window.pages.currentWidget().currentWidget().inspector
         assert any(b.text() == "Check extraction…" and b.isVisible()
@@ -625,3 +625,36 @@ def test_record_amounts_disclosure_fits_rows_without_nested_scroll(qt):
         assert panel.height() == panel.sizeHint().height()
     finally:
         dialog.close()
+
+
+def test_primary_guides_review_in_order_with_open_findings(qt):
+    from caddie_interview.desktop import CloseWindow
+
+    coordinator = FixtureCoordinator()
+    coordinator.snapshot, _ = october_close()
+    window = CloseWindow(coordinator, OCTOBER)
+    window.show()
+    try:
+        window.primary.click()
+        wait_until(lambda: window.job is None)
+        tabs = window.pages.currentWidget()
+        for position, (section, action) in enumerate((
+            ("Bank", "Review invoices"), ("Invoices", "Review contracts"),
+            ("Contracts", "Review findings"), ("Findings", "Continue to export"),
+        ), start=1):
+            assert tabs.tabText(tabs.currentIndex()) == section
+            assert window.navigation[position].isChecked()
+            assert window.navigation[position].visited
+            assert window.navigation[position].links == (True, False)
+            assert window.primary.text() == action
+            window.primary.click()
+        assert window.pages.currentIndex() == 2
+        assert window.primary.text() == "Export draft…"
+        assert window.export_nav.isChecked()
+        assert all(stop.visited for stop in window.navigation)
+        window.navigation[1].click()
+        assert window.pages.currentWidget().currentIndex() == 0
+        assert window.navigation[1].isChecked() and window.export_nav.visited
+        assert coordinator.calls == []
+    finally:
+        window.close()

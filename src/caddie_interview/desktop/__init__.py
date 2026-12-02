@@ -18,11 +18,25 @@ from PySide6.QtWidgets import (
 from ..contracts import DRAFT
 from .jobs import LocalJob
 from .pages import DocumentsPage, ExportPage
-from .review import DEMO_REVIEWER, FinalizeDialog, RecordDialog, choose_evidence, review_counts, review_tabs
+from .review import (
+    DEMO_REVIEWER, FinalizeDialog, RecordDialog, ReviewSection, choose_evidence, review_counts, review_tabs,
+)
 from .settings import WorkspaceSettings
 from .ui_kit import (
-    GAP, INSET, SPACE, TIGHT, Details, apply_theme, badge, busy_indicator, button, confirm, feedback_tone,
+    GAP, INSET, SPACE, TIGHT, Details, WorkflowStep, apply_theme, badge, busy_indicator, button, confirm, feedback_tone,
     heading, icon, label, refresh_style, rule, scrolled, set_badge, status, status_label,
+)
+
+
+REVIEW_PATH = (
+    ("Bank reconciliation", "Check statement coverage and compare extracted transactions with the source.",
+     "Review invoices", "Back to documents"),
+    ("Invoices", "Check missing or unreadable invoices and compare source amounts with the ledger.",
+     "Review contracts", "Back to bank"),
+    ("Contracts", "Compare billed amounts with approved rates and check the evidence for changes.",
+     "Review findings", "Back to invoices"),
+    ("Review findings", "Open each finding that needs attention. Attach evidence or record an acknowledgment.",
+     "Continue to export", "Back to contracts"),
 )
 
 
@@ -38,6 +52,7 @@ class CloseWindow(QMainWindow):
         self.job = None
         self.failed_job = None
         self.backup = None
+        self.opened_stops = set()
         self.setWindowTitle("Clinic Close")
         self.resize(1280, 800)
         apply_theme(self)
@@ -60,17 +75,15 @@ class CloseWindow(QMainWindow):
         self.brand_rule = rule()
         side.addWidget(self.brand_rule)
         self.nav_group = QBoxLayout(QBoxLayout.Direction.TopToBottom)
-        self.nav_group.setSpacing(TIGHT)
+        self.nav_group.setSpacing(0)
         side.addLayout(self.nav_group)
-        self.documents_nav = button("Documents", lambda: self.show_step(0), icon_name="folder-open")
-        self.review_nav = button("Review exceptions", lambda: self.show_step(1), icon_name="file-search")
-        self.export_nav = button("Review and export", lambda: self.show_step(2), icon_name="download")
-        self.navigation = (self.documents_nav, self.review_nav, self.export_nav)
-        for navigation in self.navigation:
-            navigation.setCheckable(True)
-            navigation.setProperty("nav", True)
-            navigation.setProperty("actionRole", "navigation")
-            self.nav_group.addWidget(navigation)
+        self.documents_nav = WorkflowStep("Documents", lambda: self.show_step(0))
+        review_stops = tuple(WorkflowStep(name, lambda _checked=False, index=index: self.open_review_section(index))
+                             for index, name in enumerate(("Bank", "Invoices", "Contracts", "Findings")))
+        self.export_nav = WorkflowStep("Export", lambda: self.show_step(2))
+        self.navigation = (self.documents_nav, *review_stops, self.export_nav)
+        for stop in self.navigation:
+            self.nav_group.addWidget(stop, 1)
         side.addStretch()
         self.rail_status = QWidget()
         rail_status = QVBoxLayout(self.rail_status)
@@ -116,9 +129,11 @@ class CloseWindow(QMainWindow):
         stage_copy.setSpacing(SPACE)
         self.heading = heading(role="title")
         stage_copy.addWidget(self.heading)
+        self.step_guidance = label(muted=True)
+        stage_copy.addWidget(self.step_guidance)
         self.pages = QStackedWidget()
         self.pages.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-        self.documents = DocumentsPage(lambda code: self.open_review_section(1, code))
+        self.documents = DocumentsPage(lambda code: self.open_review_section(ReviewSection.BANK, code))
         stage_copy.addWidget(self.documents.summary)
         self.stage_layout.addLayout(stage_copy, 1)
         main.addWidget(stage)
@@ -151,10 +166,11 @@ class CloseWindow(QMainWindow):
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(SPACE)
         actions.addStretch()
+        self.previous = button("", self.go_back, icon_name="arrow-left")
         self.choose_again = button("Choose another folder…", self.choose_folder)
         self.finalize_action = button("Finalize close…", self.finalize, role="green")
         self.primary = button("", self.advance, primary=True)
-        for action in (self.choose_again, self.finalize_action, self.primary):
+        for action in (self.previous, self.choose_again, self.finalize_action, self.primary):
             actions.addWidget(action)
         self.stage_layout.addWidget(self.action_bar, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
         shell.addWidget(canvas, 1)
@@ -183,6 +199,8 @@ class CloseWindow(QMainWindow):
         self.compact = compact
         self.shell.setDirection(QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight)
         self.nav_group.setDirection(QBoxLayout.Direction.LeftToRight if compact else QBoxLayout.Direction.TopToBottom)
+        for stop in self.navigation:
+            stop.set_compact(compact)
         self.side.setContentsMargins(GAP, SPACE if compact else INSET, GAP, SPACE if compact else GAP)
         self.sidebar.setMinimumWidth(0 if compact else self.rail_width)
         self.sidebar.setMaximumWidth(16777215 if compact else self.rail_width)
@@ -191,8 +209,6 @@ class CloseWindow(QMainWindow):
         self.sidebar.style().polish(self.sidebar)
         for item in (self.brand, self.brand_rule, self.rail_status):
             item.setVisible(not compact)
-        self.review_nav.setText("Review" if compact else "Review exceptions")
-        self.export_nav.setText("Export" if compact else "Review and export")
         self.settings.setText("Workspace…" if compact else "Workspace settings…")
         margin = GAP if compact else INSET
         self.main.setContentsMargins(margin, SPACE if compact else GAP, margin, GAP)
@@ -202,7 +218,10 @@ class CloseWindow(QMainWindow):
 
     def reflow_stage(self):
         em = self.fontMetrics().horizontalAdvance("M")
-        stack = self.compact and (self.pages.currentIndex() == 0 or self.width() < max(655, em * 38))
+        room = self.width() - 2 * GAP
+        stack = self.compact and (
+            self.pages.currentIndex() == 0 or room < self.action_bar.sizeHint().width() + em * 22
+        )
         self.stage_layout.setDirection(QBoxLayout.Direction.TopToBottom if stack
                                        else QBoxLayout.Direction.LeftToRight)
 
@@ -210,8 +229,6 @@ class CloseWindow(QMainWindow):
         if index != self.pages.currentIndex() and not self.job:
             self.show_feedback("")
         self.pages.setCurrentIndex(index)
-        for position, navigation in enumerate(self.navigation):
-            navigation.setChecked(position == index)
         self.update_controls()
         if not self.job:
             self.primary.setFocus()
@@ -219,27 +236,49 @@ class CloseWindow(QMainWindow):
     def update_controls(self):
         index = self.pages.currentIndex()
         snapshot = self.snapshot
-        names = ("Documents", "Review exceptions", "Review and export")
+        names = ("Documents", "Review", "Review and export")
         self.breadcrumb.setText(f"{self.scope.clinic_id}  /  {self.scope.period}  /  {names[index]}")
-        saved_title = "Resume close" if snapshot and not self.checked_packet_here and not self.folder else names[0]
-        review_titles = ("Review exceptions", "Bank reconciliation", "Invoices", "Contracts")
-        review_title = review_titles[self.pages.widget(1).currentIndex()] if index == 1 else names[1]
-        self.heading.setText((saved_title, review_title, names[2])[index])
-        if self.folder:
-            action = "Run checks"
-        elif snapshot:
-            action = "Review exceptions" if self.checked_packet_here else "Resume close"
+        title = names[index]
+        stop_index = 0
+        guidance = ""
+        back = ""
+        if index == 0:
+            if self.folder:
+                action = "Run checks"
+                guidance = "Run checks to find gaps in the selected source files."
+            elif snapshot:
+                action = "Review bank" if self.checked_packet_here else "Resume close"
+                title = "Documents" if self.checked_packet_here else "Resume close"
+            else:
+                action = "Choose folder…"
+        elif index == 1:
+            section = self.pages.currentWidget().currentIndex()
+            title, guidance, action, back = REVIEW_PATH[section]
+            stop_index = section + 1
+            if section == ReviewSection.FINDINGS:
+                outstanding, acknowledged = review_counts(snapshot)
+                if outstanding:
+                    guidance = f"{outstanding} open · {acknowledged} acknowledged. {guidance}"
+                else:
+                    guidance = f"{acknowledged} acknowledged. The export will disclose evidence gaps." if acknowledged else (
+                        "No open findings. Continue to check the report preview."
+                    )
         else:
-            action = "Choose folder…"
-        self.documents.set_state(self.folder, snapshot, self.checked_packet_here)
-        self.documents.summary.setVisible(index == 0)
-        self.reflow_stage()
-        if index == 1:
-            action = "Continue to export"
-        elif index == 2:
+            stop_index = len(self.navigation) - 1
+            back = "Back to findings"
+            guidance = "Check the report preview, then save the workbook and PDF."
             action = "Export draft…" if snapshot.state == DRAFT else "Export finalized close…"
+            if self.export_result:
+                guidance = "The workbook and PDF are saved. Open the output folder to view them."
             if self.failed_job:
                 action = "Choose another destination…"
+        self.documents.set_state(self.folder, snapshot, self.checked_packet_here)
+        self.documents.summary.setVisible(index == 0)
+        self.heading.setText(title)
+        self.step_guidance.setText(guidance)
+        self.step_guidance.setVisible(bool(guidance))
+        self.previous.setText(back)
+        self.previous.setVisible(bool(back))
         self.primary.setText(action)
         self.primary.setVisible(not self.failed_job or index != 0)
         primary = not self.failed_job and (index != 1 or not self.pages.currentWidget().currentWidget().has_primary_action())
@@ -249,12 +288,18 @@ class CloseWindow(QMainWindow):
             self.primary.setProperty("primary", primary)
             refresh_style(self.primary)
         available = self.job is None
-        self.documents_nav.setEnabled(available)
-        self.review_nav.setEnabled(available and snapshot is not None)
-        self.export_nav.setEnabled(available and snapshot is not None and index != 0)
+        self.opened_stops.add(stop_index)
+        for position, stop in enumerate(self.navigation):
+            opened = position in self.opened_stops
+            before = opened and position - 1 in self.opened_stops if position else None
+            after = opened and position + 1 in self.opened_stops if position < len(self.navigation) - 1 else None
+            stop.show_status(position == stop_index, opened, before, after)
+            stop.setEnabled(available and (position == 0 or snapshot is not None)
+                            and (stop is not self.export_nav or index != 0 or opened))
         self.settings.setEnabled(available)
         self.pages.setEnabled(available)
         self.primary.setEnabled(available)
+        self.previous.setEnabled(available)
         self.choose_again.setVisible(index == 0 and (self.folder is not None or snapshot is not None))
         self.choose_again.setEnabled(available)
         self.finalize_action.setVisible(index == 2 and snapshot.state == DRAFT)
@@ -268,6 +313,7 @@ class CloseWindow(QMainWindow):
         else:
             self.sidebar_status.setText("No saved close")
             set_badge(self.sidebar_gaps, "")
+        self.reflow_stage()
 
     def advance(self):
         match self.pages.currentIndex():
@@ -282,15 +328,31 @@ class CloseWindow(QMainWindow):
                     self.start_job("Run checks",
                                    lambda progress: self.coordinator.run(folder, self.scope, progress=progress),
                                    self.checked_packet, reports_progress=True)
+                elif self.snapshot and self.checked_packet_here:
+                    self.open_review_section(ReviewSection.BANK)
                 elif self.snapshot:
                     self.start_job("Open saved close", lambda: self.coordinator.review(self.scope),
                                    self.show_snapshot)
                 else:
                     self.choose_folder()
             case 1:
-                self.show_step(2)
+                section = self.pages.currentWidget().currentIndex()
+                if section == ReviewSection.FINDINGS:
+                    self.show_step(2)
+                else:
+                    self.open_review_section(section + 1)
             case 2:
                 self.export()
+
+    def go_back(self):
+        if self.pages.currentIndex() == 2:
+            self.open_review_section(ReviewSection.FINDINGS)
+        elif self.pages.currentIndex() == 1:
+            section = self.pages.currentWidget().currentIndex()
+            if section == ReviewSection.BANK:
+                self.show_step(0)
+            else:
+                self.open_review_section(section - 1)
 
     def checked_packet(self, snapshot):
         self.folder = None
@@ -317,7 +379,7 @@ class CloseWindow(QMainWindow):
             review.widget(index).inspector_changed.connect(self.update_controls)
         self.export_page = ExportPage(snapshot, self.coordinator,
                                       lambda record: self.inspect(record, reviewable=False),
-                                      lambda: self.open_review_section(0))
+                                      lambda: self.open_review_section(ReviewSection.FINDINGS))
         self.export_page.set_compact(self.compact)
         if self.export_location:
             self.export_page.show_destination(self.export_location)
@@ -340,8 +402,8 @@ class CloseWindow(QMainWindow):
         self.show_feedback("")
 
     def open_review_section(self, index, key=None):
+        self.pages.widget(1).setCurrentIndex(index)
         self.show_step(1)
-        self.pages.currentWidget().setCurrentIndex(index)
         if key is not None:
             self.pages.currentWidget().currentWidget().select_record(key, reveal=True)
 

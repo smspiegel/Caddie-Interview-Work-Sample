@@ -26,6 +26,7 @@
 
 ## Done
 
+- Guide the desktop through source checks, ordered review sections, and export. See [REQ-13](REQUIREMENTS.md).
 - Fit desktop evidence panels, review tables, and disclosures to their content across laptop, compact, and maximized layouts.
 - Preview cited Excel cells and record reason-only acknowledgments under the demo profile. See [REQ-12](REQUIREMENTS.md).
 - Show live document counts and check stages in the desktop. See [REQ-11](REQUIREMENTS.md).

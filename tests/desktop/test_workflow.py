@@ -98,8 +98,8 @@ def test_draft_export_uses_reviewed_revision_even_after_latest_changes(qt, tmp_p
 
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", pick_destination)
     window.primary.click()  # Resume
-    wait_until(lambda: window.primary.text() == "Continue to export")
-    window.primary.click()
+    wait_until(lambda: window.primary.text() == "Review invoices")
+    window.export_nav.click()
     window.primary.click()  # Export draft
     wait_until(lambda: "export saved" in window.status.text())
     assert coordinator.calls == [("export", SCOPE, "revision:1", tmp_path)]
@@ -117,8 +117,8 @@ def test_finalize_requires_explicit_disclosure_and_exports_locked_revision(qt, t
     window = CloseWindow(coordinator, SCOPE)
     window.show()
     window.primary.click()
-    wait_until(lambda: window.primary.text() == "Continue to export")
-    window.primary.click()
+    wait_until(lambda: window.primary.text() == "Review invoices")
+    window.export_nav.click()
 
     observed = []
 
@@ -176,9 +176,9 @@ def test_keyboard_folder_flow_and_scaled_text(qt, tmp_path, monkeypatch, request
     assert window.primary.text() == "Run checks"
     coordinator.snapshot = revision(exceptions=(ISSUE,))
     QTest.keyClick(window.primary, Qt.Key.Key_Space)
-    wait_until(lambda: window.primary.text() == "Review exceptions")
+    wait_until(lambda: window.primary.text() == "Review bank")
     QTest.keyClick(window.primary, Qt.Key.Key_Space)
-    wait_until(lambda: window.primary.text() == "Continue to export")
+    wait_until(lambda: window.primary.text() == "Review invoices")
     assert coordinator.calls == [("run", tmp_path, SCOPE)]
     window.close()
 
@@ -223,7 +223,8 @@ def test_attachment_cancel_preserves_record_and_confirmation_applies_it(qt, tmp_
     window = CloseWindow(coordinator, SCOPE)
     window.show()
     window.primary.click()
-    wait_until(lambda: window.primary.text() == "Continue to export")
+    wait_until(lambda: window.primary.text() == "Review invoices")
+    window.pages.currentWidget().setCurrentIndex(3)
 
     def attach():
         dialog = qt.activeModalWidget()
@@ -274,8 +275,8 @@ def test_real_coordinator_desktop_export_writes_both_from_the_saved_revision(qt,
     window = CloseWindow(Coordinator(workspace), SCOPE)
     window.show()
     window.primary.click()
-    wait_until(lambda: window.primary.text() == "Continue to export")
-    window.primary.click()
+    wait_until(lambda: window.primary.text() == "Review invoices")
+    window.export_nav.click()
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))
     window.primary.click()
     wait_until(lambda: window.job is None)

@@ -14,6 +14,10 @@ This is the proposed design for a single-user desktop app. Dana opens or creates
 
 Bank reconciliation and invoice validation can start once their inputs are ready. Bank matches provide evidence for payment dates and amounts. Invoice validation establishes what was billed. A missing bank page limits transaction verification. Invoice and contract review continue, and the report discloses affected figures.
 
+## Desktop review path
+
+The desktop shows a connected path through Documents, Bank, Invoices, Contracts, Findings, and Export. It runs down the sidebar on wide windows and across the top on compact windows. The active stop is highlighted and the line tracks sections opened in the current session. Each section names what to check and where the next action goes. Back actions and the path allow revisiting evidence. Finding status changes through recorded review actions. Findings summarize open items and acknowledgments before export. Draft export can retain open findings. Finalization uses the acknowledgment and disclosure already required by the coordinator.
+
 ## Desktop progress
 
 Intake reports the current document and the number of documents already checked in that pass. The count covers supported documents selected for parsing, including inputs that produce an exception. When checks reapply saved attachments, the coordinator reports preparation and starts a separate intake pass. Reconciliation, spend review, and workspace saving report their current stage. The desktop receives worker updates through Qt signals. The callback is optional for callers such as the CLI. The desktop cycles a trailing dot indicator while a worker is active.

@@ -67,7 +67,7 @@ class DocumentsPage(QWidget):
             self.caption.setText(str(folder))
         elif snapshot:
             self.title.setText("Checks complete" if checked else "")
-            self.caption.setText("Review the evidence gaps before finalizing. You can save a draft at any time."
+            self.caption.setText("Start review by checking the bank statements and transaction coverage."
                                  if checked else "Pick up the close and review the evidence on file.")
         else:
             self.title.setText("Start with the source folder")
@@ -219,7 +219,7 @@ class ExportPage(QWidget):
         self.signoff_guidance = label(message, muted=True)
         review_layout.addWidget(self.signoff_guidance)
         if snapshot.exceptions:
-            review_layout.addWidget(button("Review exceptions", open_exceptions, icon_name="file-search"),
+            review_layout.addWidget(button("Review findings", open_exceptions, icon_name="file-search"),
                                     alignment=Qt.AlignmentFlag.AlignRight)
         review_layout.addStretch()
         self.columns.addWidget(self.review, 4)

@@ -111,13 +111,16 @@ QPushButton[actionRole="disclosure"][inline="true"] { background: transparent; p
 QPushButton[actionRole="disclosure"][inline="true"]:hover,
 QPushButton[actionRole="disclosure"][inline="true"]:checked { background: $quiet_hover; }
 QPushButton[actionRole="disclosure"][inline="true"]:pressed { background: $selection; }
-QPushButton[nav="true"] { text-align: left; background: transparent; border-color: transparent; color: $ink; }
-QPushButton[nav="true"]:hover { background: $quiet_hover; }
-QPushButton[nav="true"]:checked { background: $selection; color: $accent; }
-QPushButton:disabled, QPushButton[primary="true"]:disabled, QPushButton[nav="true"]:disabled {
-    background: $quiet_hover; color: $muted;
+QPushButton[workflowStep="true"] {
+    text-align: left; padding-left: 34px; background: transparent;
 }
-QPushButton[nav="true"]:disabled { background: transparent; border-color: transparent; }
+QPushButton[workflowStep="true"][compact="true"] {
+    text-align: center; padding: 24px 3px 4px;
+}
+QPushButton[workflowStep="true"]:hover { background: $quiet_hover; }
+QPushButton[workflowStep="true"]:checked { background: $selection; color: $accent; }
+QPushButton:disabled { background: $quiet_hover; color: $muted; }
+QPushButton[workflowStep="true"]:disabled { background: transparent; color: $muted; }
 QPushButton:focus { text-decoration: underline; }
 QProgressBar { background: $quiet_hover; border: 1px solid $border; border-radius: 3px; min-height: 6px; max-height: 6px; }
 QProgressBar::chunk { background: $accent; border-radius: 2px; }
@@ -407,6 +410,60 @@ def button(text, slot=None, *, primary=False, role="blue", icon_name=None):
     if slot:
         widget.clicked.connect(slot)
     return widget
+
+
+class WorkflowStep(QPushButton):
+    def __init__(self, text, action):
+        super().__init__(text)
+        self.setCheckable(True)
+        self.setAutoDefault(False)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setProperty("workflowStep", True)
+        self.compact = False
+        self.visited = False
+        self.links = (None, None)
+        self.clicked.connect(action)
+
+    def set_compact(self, compact):
+        self.compact = compact
+        self.setProperty("compact", compact)
+        refresh_style(self)
+        self.updateGeometry()
+        self.update()
+
+    def show_status(self, current, visited, before, after):
+        self.setChecked(current)
+        self.visited = visited
+        self.links = before, after
+        description = "Current step" if current else "Opened this session" if visited else "Upcoming step"
+        self.setAccessibleDescription(description)
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.compact:
+            center = QPointF(self.width() / 2, 14)
+            ends = QPointF(0, center.y()), QPointF(self.width(), center.y())
+        else:
+            center = QPointF(17, self.height() / 2)
+            ends = QPointF(center.x(), 0), QPointF(center.x(), self.height())
+        for link, end in zip(self.links, ends, strict=True):
+            if link is not None:
+                painter.setPen(QPen(QColor(ACCENT if link else DIVIDER), 2))
+                painter.drawLine(center, end)
+        if self.isChecked():
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#AFCBEF"))
+            painter.drawEllipse(center, 9, 9)
+        painter.setPen(QPen(QColor(ACCENT if self.visited else BORDER), 1.5))
+        painter.setBrush(QColor(ACCENT if self.visited else SURFACE))
+        painter.drawEllipse(center, 5, 5)
+        if self.isChecked():
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(SURFACE))
+            painter.drawEllipse(center, 2, 2)
 
 
 def busy_indicator():

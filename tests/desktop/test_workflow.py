@@ -105,6 +105,14 @@ def test_draft_export_uses_reviewed_revision_even_after_latest_changes(qt, tmp_p
     wait_until(lambda: "export saved" in window.status.text())
     assert coordinator.calls == [("export", SCOPE, "revision:1", tmp_path)]
     assert "Draft" in window.status.text()
+    assert window.primary.text() == "Draft exported"
+    assert not window.primary.isEnabled()
+    assert window.export_page.open_folder.isVisible() and window.export_page.open_folder.isEnabled()
+    window.previous.click()
+    assert window.primary.isEnabled()
+    window.export_nav.click()
+    assert window.primary.text() == "Draft exported"
+    assert not window.primary.isEnabled()
     window.close()
 
 

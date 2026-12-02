@@ -233,6 +233,7 @@ class CloseWindow(QMainWindow):
         stop_index = 0
         guidance = ""
         back = ""
+        export_saved = index == 2 and self.export_result is not None
         if index == 0:
             if self.folder:
                 action = "Run checks"
@@ -263,7 +264,8 @@ class CloseWindow(QMainWindow):
             back = "Back to findings"
             guidance = "Check the report preview, then save the workbook and PDF."
             action = "Export draft…" if snapshot.state == DRAFT else "Export finalized close…"
-            if self.export_result:
+            if export_saved:
+                action = "Draft exported" if snapshot.state == DRAFT else "Final files exported"
                 guidance = "The workbook and PDF are saved. Open the output folder to view them."
             if self.failed_job:
                 action = "Choose another destination…"
@@ -293,7 +295,7 @@ class CloseWindow(QMainWindow):
                             and (stop is not self.export_nav or index != 0 or opened))
         self.settings.setEnabled(available)
         self.pages.setEnabled(available)
-        self.primary.setEnabled(available)
+        self.primary.setEnabled(available and not export_saved)
         self.previous.setEnabled(available)
         self.choose_again.setVisible(index == 0 and (self.folder is not None or snapshot is not None))
         self.choose_again.setEnabled(available)
@@ -518,7 +520,10 @@ class CloseWindow(QMainWindow):
                                "error", retry=retry, detail=str(job.error))
         else:
             job.on_success(job.result)
-        (self.retry if self.failed_job else self.primary).setFocus()
+        if self.pages.currentIndex() == 2 and self.export_result is not None:
+            self.export_page.open_folder.setFocus()
+        else:
+            (self.retry if self.failed_job else self.primary).setFocus()
         job.deleteLater()
 
     def show_feedback(self, text, tone="", *, retry=None, detail=""):

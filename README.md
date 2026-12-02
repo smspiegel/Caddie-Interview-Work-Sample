@@ -1,8 +1,16 @@
-# Caddie Work Sample
+# Clinic Close
 
-This repository contains a fictional month-end reconciliation case study for Harbourline Veterinary Group's Lakeshore clinic. It brings together bank statements, general ledger activity, vendor invoices, contracts, and a partially completed tracking workbook so the work sample can be used to reconcile cash, review vendor spend, and prepare a clear month-end report.
+Clinic Close is a local desktop app for reviewing a veterinary clinic’s month-end evidence and exporting a workbook and PDF report.
 
-All names, organizations, accounts, and addresses in the case materials are fictional and were created for a hiring exercise.
+## Download
+
+- [macOS · Apple Silicon](https://github.com/smspiegel/Caddie-Interview-Work-Sample/releases/download/v0.1.0/Clinic-Close-macos-arm64.zip)
+- [Windows 11 · 64-bit](https://github.com/smspiegel/Caddie-Interview-Work-Sample/releases/download/v0.1.0/Clinic-Close-windows-x64.zip)
+- [Linux · x86-64](https://github.com/smspiegel/Caddie-Interview-Work-Sample/releases/download/v0.1.0/Clinic-Close-linux-x86_64.tar.gz)
+
+Extract the entire archive, then open Clinic Close. On Windows and Linux, keep the extracted files together.
+
+All names, organizations, accounts, and addresses in the sample packet are fictional and were created for a hiring exercise.
 
 ## Case materials
 

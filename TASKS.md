@@ -22,9 +22,18 @@
 
 ## In progress
 
+- Build and smoke-test the Windows 11 x64 and Linux x86-64 standalone archives on GitHub Actions.
+
 ## Blocked
 
 ## Done
+
+- Compare the finalized September QA workbook with the independent manual close. Record the spend basis, bank extraction and matching differences, and payment evidence assumptions in [ASSUMPTIONS.md](ASSUMPTIONS.md).
+
+- Build the Apple Silicon standalone archive and smoke-test the September packet through export.
+
+- Confirm successful desktop exports and disable the completed action for the saved revision.
+- Complete an independent September close from the source documents. See [manual findings](MANUAL_FINDINGS.md) and the [working workbook copy](outputs/manual-september/Tracking_Workbook_Lakeshore_Manual.xlsx).
 
 - Improve desktop evidence review, findings, finalization, and dated export folders. See [REQ-15](REQUIREMENTS.md).
 - Show Documents check status and the full source list in two columns. See [REQ-14](REQUIREMENTS.md).

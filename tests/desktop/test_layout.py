@@ -598,3 +598,30 @@ def test_selecting_bank_account_does_not_open_a_source_window(qt, tmp_path):
                        and widget.text() == "Open source…" for widget in qt.topLevelWidgets())
     finally:
         window.close()
+
+
+def test_record_amounts_disclosure_fits_rows_without_nested_scroll(qt):
+    from PySide6.QtWidgets import QScrollArea
+
+    from caddie_interview.desktop.review import RecordDialog
+    from caddie_interview.desktop.ui_kit import Disclosure
+
+    coordinator = FixtureCoordinator()
+    snapshot, _ = october_close()
+    statement = snapshot.reconciliation.statements[0]
+    dialog = RecordDialog(coordinator, snapshot, "2400", "Bank account 2400", (statement.source,),
+                          facts=(("Opening balance", statement.opening_balance),
+                                 ("Closing balance", statement.closing_balance)),
+                          details="Missing page 2")
+    dialog.show()
+    try:
+        amounts = next(section for section in dialog.findChildren(Disclosure)
+                       if section.toggle.text() == "Amounts and verification")
+        amounts.set_expanded(True)
+        qt.processEvents()
+        assert not amounts.findChildren(QScrollArea)
+        panel = amounts.body.itemAt(0).widget()
+        assert panel.objectName() != "inspectorBody"
+        assert panel.height() == panel.sizeHint().height()
+    finally:
+        dialog.close()

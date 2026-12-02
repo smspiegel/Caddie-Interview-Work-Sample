@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QVBoxLayout, QW
 
 from .jobs import LocalJob
 from .ui_kit import (
-    Details, badge, busy_indicator, button, confirm, dialog_layout, feedback_tone, heading, label, rule, set_badge, status,
+    GAP, SPACE, Details, badge, busy_indicator, button, confirm, dialog_layout, feedback_tone, heading, label, rule, set_badge, status,
     status_label,
 )
 
@@ -37,6 +37,7 @@ class WorkspaceSettings(QDialog):
         self.backup_button = button("Back up workspace…", self.create_backup, primary=True)
         self.restore_button = button("Restore as new workspace…", self.restore, role="yellow")
         actions = QHBoxLayout()
+        actions.setSpacing(SPACE)
         actions.addStretch()
         actions.addWidget(self.restore_button)
         actions.addWidget(self.backup_button)
@@ -44,6 +45,7 @@ class WorkspaceSettings(QDialog):
         self.feedback_box = QWidget()
         feedback_box = QVBoxLayout(self.feedback_box)
         feedback_box.setContentsMargins(0, 0, 0, 0)
+        feedback_box.setSpacing(SPACE)
         feedback = QHBoxLayout()
         self.feedback = status_label()
         self.retry = button("Retry", self.retry_job, primary=True, role="red")
@@ -55,14 +57,16 @@ class WorkspaceSettings(QDialog):
         feedback_box.addWidget(self.progress)
         self.details = Details()
         feedback_box.addWidget(self.details)
+        self.feedback_box.hide()
         layout.addWidget(self.feedback_box)
         self.restored_path = label(muted=True)
         self.restored_path.hide()
         layout.addWidget(self.restored_path)
-        layout.addStretch()
+        layout.addWidget(rule())
         self.close_button = button("Close", self.accept)
         layout.addWidget(self.close_button, alignment=Qt.AlignmentFlag.AlignRight)
-        self.resize(min(620, parent.width() - 32) if parent else 620, 510)
+        width = min(620, parent.width() - 2 * GAP) if parent else 620
+        self.resize(width, layout.totalHeightForWidth(width))
 
     def show_backup(self):
         if self.backup:
@@ -74,6 +78,7 @@ class WorkspaceSettings(QDialog):
             self.backup_detail.setText("No backup verified in this session.")
             self.backup_time.clear()
             set_badge(self.backup_state, "")
+        self.backup_time.setVisible(bool(self.backup))
 
     def create_backup(self):
         name, _ = QFileDialog.getSaveFileName(self, "Save verified backup",
@@ -117,6 +122,7 @@ class WorkspaceSettings(QDialog):
         self.job = LocalJob(message, operation, on_success, self)
         for control in (self.backup_button, self.restore_button, self.close_button):
             control.setEnabled(False)
+        self.feedback_box.show()
         self.progress.show()
         status(self.feedback, f"{message} in progress…", "working")
         feedback_tone(self.feedback_box, "working")

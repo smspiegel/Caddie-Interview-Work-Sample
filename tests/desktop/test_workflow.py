@@ -299,7 +299,7 @@ def test_real_coordinator_desktop_export_writes_both_from_the_saved_revision(qt,
 def test_can_open_stored_pdf_evidence_without_exporting_a_copy(qt, tmp_path):
     from PySide6.QtCore import QTimer
     from PySide6.QtPdfWidgets import QPdfView
-    from PySide6.QtWidgets import QListWidget, QPushButton
+    from PySide6.QtWidgets import QPushButton
     from reportlab.pdfgen.canvas import Canvas
 
     from caddie_interview.coordinator import Coordinator
@@ -319,7 +319,6 @@ def test_can_open_stored_pdf_evidence_without_exporting_a_copy(qt, tmp_path):
 
     dialog = RecordDialog(Coordinator(workspace), snapshot, "item:1", "Invoice", (reference,))
     dialog.show()
-    dialog.findChild(QListWidget).setCurrentRow(0)
     view = next(button for button in dialog.findChildren(QPushButton)
                 if button.text() == "Preview evidence")
     observed = []

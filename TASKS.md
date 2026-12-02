@@ -26,6 +26,7 @@
 
 ## Done
 
+- Fit desktop evidence panels, review tables, and disclosures to their content across laptop, compact, and maximized layouts.
 - Preview cited Excel cells and record reason-only acknowledgments under the demo profile. See [REQ-12](REQUIREMENTS.md).
 - Show live document counts and check stages in the desktop. See [REQ-11](REQUIREMENTS.md).
 - Smoke-test the Desktop launcher with a raw November Lakeshore packet through Run checks, review, and draft export.

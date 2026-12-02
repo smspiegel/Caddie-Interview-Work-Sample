@@ -80,9 +80,8 @@ QWidget[paper="true"], QWidget#inspectorBody { background: $surface; border-radi
 QWidget[feedbackTone="error"] { background: $error_fill; border-radius: ${control_radius}px; }
 QFrame#rule { background: $divider; border: none; }
 QAbstractScrollArea { border: none; }
-QScrollArea { background: transparent; }
+QScrollArea, QWidget[scrollContent="true"] { background: $canvas; }
 QLabel#profileAvatar { background: $selection; border-radius: 14px; }
-QLabel#sourcePreview { background: $canvas; border-radius: ${control_radius}px; }
 QLabel[muted="true"] { color: $muted; }
 QLabel[tone="error"] { color: $ink; }
 QLabel[tone="saved"] { color: $ink; }
@@ -224,6 +223,7 @@ def rule(*, vertical=False):
 
 def scrolled(widget):
     scroll = QScrollArea()
+    widget.setProperty("scrollContent", True)
     scroll.setWidgetResizable(True)
     scroll.setWidget(widget)
     return scroll
@@ -332,7 +332,9 @@ class FileLabel(QWidget):
 
 
 def status_label():
-    return configure_label(StatusLabel())
+    widget = configure_label(StatusLabel())
+    widget.hide()
+    return widget
 
 
 def status(widget, text, tone=""):
@@ -345,6 +347,7 @@ def status(widget, text, tone=""):
             widget.activity_timer.stop()
         widget.setText(text)
     if isinstance(widget, StatusLabel):
+        widget.setVisible(bool(text))
         widget.setContentsMargins(22 if text and tone in TONE_INK and tone != "warning" else 0, 0, 0, 0)
     refresh_style(widget)
     if text and changed and widget.isVisible():
@@ -431,11 +434,13 @@ class SourcePicker(QComboBox):
 
 
 class Disclosure(QWidget):
-    def __init__(self, title="Details", *, inline=False):
+    def __init__(self, title="Details", *, inline=False, fill=False):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(SPACE)
+        layout.setSpacing(TIGHT)
+        if not fill:
+            self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         self.toggle = button(title, role="disclosure", icon_name="chevron-right")
         self.toggle.setProperty("inline", inline)
         self.toggle.setCheckable(True)
@@ -443,9 +448,9 @@ class Disclosure(QWidget):
         layout.addWidget(self.toggle, alignment=Qt.AlignmentFlag.AlignLeft if inline else Qt.AlignmentFlag(0))
         self.content = QWidget()
         self.body = QVBoxLayout(self.content)
-        self.body.setContentsMargins(GAP, TIGHT, GAP, SPACE)
+        self.body.setContentsMargins(GAP, TIGHT, GAP, TIGHT)
         self.body.setSpacing(SPACE)
-        layout.addWidget(self.content, 1)
+        layout.addWidget(self.content, int(fill))
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.content.hide()
 
@@ -459,7 +464,6 @@ class Disclosure(QWidget):
 class Details(Disclosure):
     def __init__(self, text="", *, inline=False):
         super().__init__(inline=inline)
-        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         self.value = label(muted=True)
         self.value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.body.addWidget(self.value)
@@ -486,6 +490,10 @@ def dialog_layout(dialog, title, description="", *, file_path=None):
 
 
 class WorkpaperTable(QTableWidget):
+    def fit_rows(self):
+        header = self.horizontalHeader()
+        self.setMaximumHeight(header.sizeHint().height() + self.verticalHeader().length() + 2)
+
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.currentRow() >= 0:
             self.cellActivated.emit(self.currentRow(), self.currentColumn())
@@ -530,7 +538,7 @@ class TableBadgeDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-def table(name, headings, rows, amounts=()):
+def table(name, headings, rows, amounts=(), *, fit=False):
     widget = WorkpaperTable(len(rows), len(headings))
     widget.setItemDelegate(TableBadgeDelegate(widget))
     widget.setAccessibleName(name)
@@ -557,6 +565,9 @@ def table(name, headings, rows, amounts=()):
     widget.resizeRowsToContents()
     reflow = QTimer(widget, singleShot=True)
     reflow.timeout.connect(widget.resizeRowsToContents)
+    if fit:
+        widget.verticalHeader().geometriesChanged.connect(widget.fit_rows)
+        widget.fit_rows()
     header.sectionResized.connect(lambda *_: reflow.start())
     return widget
 

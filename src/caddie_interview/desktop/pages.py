@@ -52,14 +52,14 @@ class DocumentsPage(QWidget):
         self.follow_up_layout.setContentsMargins(0, 0, 0, 0)
         self.follow_up_layout.setSpacing(SPACE)
         self.files_layout.addWidget(self.follow_up)
-        self.files_layout.addWidget(rule())
-        self.inventory = Disclosure("File inventory")
+        self.files_rule = rule()
+        self.files_layout.addWidget(self.files_rule)
+        self.inventory = Disclosure("File inventory", fill=True)
         self.files_layout.addWidget(self.inventory, 1)
         self.inventory.body.addWidget(self.details)
         self.grid = None
         layout.addWidget(self.files, 1)
-        self.blank = QWidget()
-        layout.addWidget(self.blank, 1)
+        layout.addStretch()
 
     def set_state(self, folder, snapshot, checked):
         if folder:
@@ -76,7 +76,6 @@ class DocumentsPage(QWidget):
         self.counts.setVisible(bool(snapshot) and folder is None)
         has_files = snapshot is not None and folder is None
         self.files.setVisible(has_files)
-        self.blank.setVisible(not has_files)
 
     def load_snapshot(self, snapshot):
         self.details.set_detail(f"Revision\n{snapshot.revision_id}")
@@ -115,6 +114,7 @@ class DocumentsPage(QWidget):
                 item_layout.addWidget(action, alignment=Qt.AlignmentFlag.AlignRight)
                 self.follow_up_layout.addWidget(item)
         self.follow_up.setVisible(bool(self.follow_up_layout.count()))
+        self.files_rule.setVisible(bool(self.follow_up_layout.count()))
 
         if self.grid is not None:
             self.inventory.body.removeWidget(self.grid)
@@ -131,7 +131,7 @@ class DocumentsPage(QWidget):
                 evidence = "Referenced by an exception"
             name = Path(ref.locator).name
             rows.append((name if names[name] == 1 else ref.locator, evidence or "Source on file"))
-        self.grid = table("Source files from the reviewed revision", ("File", "Evidence"), rows)
+        self.grid = table("Source files from the reviewed revision", ("File", "Evidence"), rows, fit=True)
         for row, ref in enumerate(snapshot.intake_refs):
             self.grid.item(row, 0).setIcon(file_icon(ref.locator))
             self.grid.item(row, 0).setToolTip(ref.locator)
@@ -158,6 +158,7 @@ class ExportPage(QWidget):
         self.preview = QWidget()
         preview_layout = QVBoxLayout(self.preview)
         preview_layout.setContentsMargins(0, 0, 0, 0)
+        preview_layout.setSpacing(SPACE)
         preview_layout.addWidget(heading("Report preview"))
         figures = snapshot.report_figures
         report = RecordList(
@@ -169,6 +170,7 @@ class ExportPage(QWidget):
         for index, figure in enumerate(figures):
             if figure.status == "unverified":
                 set_cell_badge(report.grid.item(index, 2), "warning")
+        self.report = report
         preview_layout.addWidget(report, 1)
         self.columns.addWidget(self.preview, 6)
         self.divider = rule(vertical=True)
@@ -231,7 +233,12 @@ class ExportPage(QWidget):
         self.divider.setVisible(not compact)
         self.columns.removeWidget(self.review)
         self.columns.insertWidget(0 if compact else 2, self.review, 4)
-        self.preview.setMinimumHeight(320 if compact else 0)
+        if compact and hasattr(self.report, "grid"):
+            grid = self.report.grid
+            sample_height = sum(grid.rowHeight(row) for row in range(min(4, grid.rowCount())))
+            grid.setMinimumHeight(grid.horizontalHeader().sizeHint().height() + sample_height)
+        elif hasattr(self.report, "grid"):
+            self.report.grid.setMinimumHeight(0)
 
     def show_destination(self, destination: Path):
         self.save_heading.setText("Ready to save")

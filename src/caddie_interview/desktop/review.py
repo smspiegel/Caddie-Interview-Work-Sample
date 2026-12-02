@@ -279,6 +279,11 @@ def evidence_order(snapshot, refs):
     return paths, tuple(ordered)
 
 
+def evidence_title(path, locator):
+    name = Path(path).name
+    return name if locator in {path, name} else f"{name} · {locator}"
+
+
 class RecordList(QWidget):
     inspector_changed = Signal()
 
@@ -306,7 +311,7 @@ class RecordList(QWidget):
             listing.addStretch()
             return
 
-        self.grid = table(name, columns, rows, amounts)
+        self.grid = table(name, columns, rows, amounts, fit=True)
         self.grid.setMinimumWidth(210)
         self.attention = tuple(bool(record.issues) or row[-1] == "Outstanding"
                                for row, record in zip(rows, records, strict=True))
@@ -326,6 +331,7 @@ class RecordList(QWidget):
             self.search.setAccessibleName(f"Search {name.lower()}")
             self.search.setClearButtonEnabled(True)
             heading_row = QHBoxLayout()
+            heading_row.setSpacing(SPACE)
             heading_row.addWidget(heading({"Bank": "Accounts", "Invoices": "Invoice register",
                                            "Exceptions": "Evidence exceptions",
                                            "Contracts": "Rate register"}.get(name, name)))
@@ -341,6 +347,7 @@ class RecordList(QWidget):
             self.flagged.toggled.connect(self.filter_rows)
         listing.addWidget(self.grid, 1)
         listing.addWidget(self.opener, alignment=Qt.AlignmentFlag.AlignRight)
+        listing.addStretch()
         self.refresh_inspector()
 
     def resizeEvent(self, event):
@@ -409,6 +416,8 @@ class RecordList(QWidget):
             self.grid.clearSelection()
         self.filter_note.setText("No records match. Clear the search or filter to see more.")
         self.filter_note.setVisible(not found)
+        self.grid.setVisible(bool(found))
+        self.grid.fit_rows()
 
     def wide(self):
         return self.inline and self.width() >= max(895, self.fontMetrics().horizontalAdvance("M") * 67)
@@ -453,7 +462,7 @@ class EvidenceImage(QLabel):
         self.original = QPixmap()
         self.setAccessibleName("Source preview")
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setMinimumHeight(160)
 
     def show_image(self, pixmap):
@@ -489,11 +498,12 @@ def evidence_bytes(workspace, ref):
 
 
 def amounts_panel(values, *, titled=True):
-    facts_pane = QWidget(objectName="inspectorBody")
-    facts_pane.setMaximumWidth(max(360, facts_pane.fontMetrics().horizontalAdvance("M") * 21))
+    facts_pane = QWidget(objectName="amountsPanel")
+    facts_pane.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+    facts_pane.setMaximumWidth(max(420, facts_pane.fontMetrics().horizontalAdvance("M") * 29))
     facts = QVBoxLayout(facts_pane)
     facts.setContentsMargins(0, 0, 0, 0)
-    facts.setSpacing(TIGHT)
+    facts.setSpacing(SPACE)
     if titled:
         facts.addWidget(heading("Amounts and verification"))
     rows = QGridLayout()
@@ -522,7 +532,6 @@ def amounts_panel(values, *, titled=True):
                 rows.addWidget(label(claim.reason, muted=True), index, 0, 1, 3)
                 index += 1
     facts.addLayout(rows)
-    facts.addStretch()
     return facts_pane
 
 
@@ -532,6 +541,7 @@ class RecordInspector(QWidget):
         self.coordinator = coordinator
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SPACE)
         self.compact_record = back is not None
         self.has_facts = bool(record.facts)
         self.has_document = bool(record.refs)
@@ -587,24 +597,31 @@ class RecordInspector(QWidget):
         switch.addStretch()
         self.segment.hide()
 
-        body = QWidget(objectName="inspectorBody")
+        body = QWidget()
         root = QVBoxLayout(body)
-        root.setContentsMargins(GAP, GAP, GAP, GAP)
+        root.setContentsMargins(GAP, SPACE, GAP, SPACE)
+        root.setSpacing(GAP)
         layout.addWidget(scrolled(body), 1)
         action_placed = bool(record.statement and self.record_action)
+        self.finding_rows = []
         for finding in record.findings:
-            finding_row = QHBoxLayout()
-            finding_row.setSpacing(GAP)
+            finding_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+            finding_row.setSpacing(SPACE)
             finding_row.addWidget(label(finding_text(snapshot, finding)), 1)
+            finding_actions = QHBoxLayout()
+            finding_actions.setSpacing(SPACE)
+            finding_actions.addStretch()
+            finding_row.addLayout(finding_actions)
+            self.finding_rows.append((finding_row, finding_actions))
             if self.record_action and not action_placed and (not record.attachment
                     or finding.code in INVOICE_SOURCE_GAPS
                     or len(record.findings) == 1):
-                finding_row.addWidget(self.record_action)
+                finding_actions.addWidget(self.record_action)
                 action_placed = True
             if finding.id in acknowledged:
-                finding_row.addWidget(badge("Acknowledged"))
+                finding_actions.addWidget(badge("Acknowledged"))
             elif snapshot.state == DRAFT:
-                finding_row.addWidget(button("Acknowledge gap…",
+                finding_actions.addWidget(button("Acknowledge gap…",
                     lambda _checked=False, item=finding: self.acknowledge(snapshot, item), role="yellow"))
             (header_layout if record.statement else root).addLayout(finding_row)
         if self.record_action and record.findings and not action_placed:
@@ -614,13 +631,15 @@ class RecordInspector(QWidget):
         if record.details:
             header_layout.addWidget(Details(record.details, inline=True))
         header_layout.addWidget(self.segment)
-        header_layout.addLayout(self.context)
+        if self.context.count() > 1:
+            header_layout.addLayout(self.context)
         content = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         content.setSpacing(GAP)
         self.comparison = content
         self.evidence_pane = QWidget()
         evidence = QVBoxLayout(self.evidence_pane)
         evidence.setContentsMargins(0, 0, 0, 0)
+        evidence.setSpacing(SPACE)
         if record.refs:
             evidence.addWidget(heading("Supporting evidence"))
             self.paths, self.refs = evidence_order(snapshot, record.refs)
@@ -630,8 +649,8 @@ class RecordInspector(QWidget):
                 sources.setMinimumContentsLength(10)
                 sources.setAccessibleName("Choose supporting evidence")
                 for ref in self.refs:
-                    name = Path(self.paths.get(ref.source_id, "Stored evidence")).name
-                    sources.addItem(file_icon(name), f"{name} · {ref.locator}")
+                    path = self.paths.get(ref.source_id, "Stored evidence")
+                    sources.addItem(file_icon(path), evidence_title(path, ref.locator))
                     sources.setItemData(sources.count() - 1, ref.locator, Qt.ItemDataRole.ToolTipRole)
                 sources.currentIndexChanged.connect(self.show_source)
                 evidence.addWidget(sources)
@@ -645,20 +664,19 @@ class RecordInspector(QWidget):
                 self.source_button = button("Open source…", self.open_source, icon_name="external-link")
                 self.source_button.setParent(self)
             evidence.addWidget(self.source_caption)
-            evidence.addWidget(self.thumbnail, 1)
+            evidence.addWidget(self.thumbnail)
             evidence.addWidget(self.evidence_status)
             evidence.addWidget(self.evidence_details)
             self.show_source(0)
         else:
             evidence.addWidget(label("No source references for this record.", muted=True))
-            evidence.addStretch()
 
         self.facts_pane = amounts_panel(record.facts)
-        self.wide_facts_width = self.facts_pane.maximumWidth()
-        content.addWidget(self.evidence_pane, 7)
-        content.addWidget(self.facts_pane, 4)
+        content.addWidget(self.evidence_pane, 6, Qt.AlignmentFlag.AlignTop)
+        content.addWidget(self.facts_pane, 5, Qt.AlignmentFlag.AlignTop)
         self.facts_pane.setVisible(self.has_facts)
-        root.addLayout(content, 1)
+        root.addLayout(content)
+        root.addStretch()
         actions = QHBoxLayout()
         actions.setContentsMargins(GAP, 0, GAP, 0)
         actions.setSpacing(SPACE)
@@ -684,6 +702,10 @@ class RecordInspector(QWidget):
         em = self.fontMetrics().horizontalAdvance("M")
         self.context.setDirection(QBoxLayout.Direction.TopToBottom if self.width() < em * 36
                                   else QBoxLayout.Direction.LeftToRight)
+        for row, actions in self.finding_rows:
+            needed = actions.minimumSize().width() + em * 24 + 2 * GAP
+            row.setDirection(QBoxLayout.Direction.TopToBottom if self.width() < needed
+                             else QBoxLayout.Direction.LeftToRight)
         self.update_comparison()
 
     def update_comparison(self, *_):
@@ -693,15 +715,12 @@ class RecordInspector(QWidget):
         show_document = not switch or self.document_chip.isChecked()
         self.evidence_pane.setVisible(show_document)
         self.facts_pane.setVisible(self.has_facts and (not switch or self.amounts_chip.isChecked()))
-        self.comparison.setAlignment(self.facts_pane, Qt.AlignmentFlag.AlignLeft if switch else Qt.AlignmentFlag(0))
-        # A single comparison can use a wider reading measure at large text sizes.
-        self.facts_pane.setMinimumWidth(0)
-        measure = min(500, max(0, self.width() - 3 * GAP)) if switch else self.wide_facts_width
-        self.facts_pane.setMaximumWidth(measure)
-        if switch:
-            self.facts_pane.setMinimumWidth(measure)
+        alignment = Qt.AlignmentFlag.AlignTop
+        if switch or not show_document:
+            alignment |= Qt.AlignmentFlag.AlignLeft
+        self.comparison.setAlignment(self.facts_pane, alignment)
         if hasattr(self, "thumbnail"):
-            self.thumbnail.setMinimumHeight(min(500, max(240, self.width() * 2 // 3)) if switch else 176)
+            self.thumbnail.setFixedHeight(max(160, min(420, self.height() // 2)))
         if self.source_button is not None:
             self.source_button.setVisible(self.source_available and show_document)
 
@@ -709,15 +728,14 @@ class RecordInspector(QWidget):
         ref = self.refs[index]
         path = self.paths.get(ref.source_id, "Stored evidence")
         self.current_source = ref, path
-        name = Path(path).name
-        self.source_name.setText(ref.locator if ref.locator != path else name)
+        self.source_name.setText(evidence_title(path, ref.locator))
         self.source_name.setToolTip(path)
         self.source_caption.set_path(path)
         self.thumbnail.hide()
         if self.source_button is not None:
             self.source_button.hide()
         self.source_available = False
-        self.evidence_status.clear()
+        status(self.evidence_status, "")
         self.evidence_details.set_detail("")
         try:
             workspace = self.coordinator.workspace
@@ -879,8 +897,10 @@ class FinalizeDialog(QDialog):
         self.checks = []
         if snapshot.exceptions:
             layout.addWidget(label("Acknowledge any remaining gaps. The finalized close will disclose every exception."))
-            disclosures = QWidget(objectName="inspectorBody")
+            disclosures = QWidget()
             items = QVBoxLayout(disclosures)
+            items.setContentsMargins(SPACE, SPACE, SPACE, SPACE)
+            items.setSpacing(GAP)
             acknowledged = acknowledged_ids(snapshot)
             for issue in snapshot.exceptions:
                 row = QHBoxLayout()
@@ -892,19 +912,19 @@ class FinalizeDialog(QDialog):
                 description = label(finding_text(snapshot, issue))
                 description.setBuddy(check)
                 entry = QVBoxLayout()
+                entry.setSpacing(TIGHT)
                 entry.addWidget(description)
                 if finding_text(snapshot, issue) != issue.message:
-                    entry.addWidget(Details(f"Finding ID\n{issue.id}\n\n{issue.message}"))
+                    entry.addWidget(Details(f"Finding ID\n{issue.id}\n\n{issue.message}", inline=True))
                 if issue.id in acknowledged:
                     entry.addWidget(label("Already acknowledged", muted=True))
                 row.addLayout(entry, 1)
                 items.addLayout(row)
                 self.checks.append(check)
             items.addStretch()
-            scroll = QScrollArea()
-            scroll.setWidgetResizable(True)
-            scroll.setWidget(disclosures)
-            layout.addWidget(scroll)
+            scroll = scrolled(disclosures)
+            scroll.setMaximumHeight(max(60, items.totalHeightForWidth(600)))
+            layout.addWidget(scroll, 1)
         controls = QDialogButtonBox()
         controls.addButton(button("Cancel"), QDialogButtonBox.ButtonRole.RejectRole)
         self.action = button("Finalize with exceptions" if self.checks else "Finalize close",
@@ -915,7 +935,7 @@ class FinalizeDialog(QDialog):
         layout.addWidget(controls)
         self.reviewer.textChanged.connect(self.update_action)
         self.update_action()
-        self.resize(680, 500 if self.checks else 200)
+        self.resize(680, min(560, max(240, layout.sizeHint().height())))
         self.reviewer.setFocus()
 
     def update_action(self):
@@ -932,7 +952,16 @@ class RecordDialog(QDialog):
         self.operation = None
         self.refs = tuple(dict.fromkeys(refs))
         self.saved_note = ""
-        layout = dialog_layout(self, title, "" if reviewable else "Report evidence")
+        outer = dialog_layout(self, title, "" if reviewable else "Report evidence")
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SPACE)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.body_layout = layout
+        self.body_scroll = scrolled(body)
+        self.body_scroll.setMinimumHeight(56)
+        outer.addWidget(self.body_scroll, 1)
         if issues:
             notice = status_label()
             status(notice, issues[0], "warning")
@@ -945,41 +974,57 @@ class RecordDialog(QDialog):
         if detail:
             layout.addWidget(label(detail, muted=True))
         if details:
-            layout.addWidget(Details(details))
+            layout.addWidget(Details(details, inline=True))
         if facts:
-            amounts = Disclosure("Amounts and verification")
-            view = scrolled(amounts_panel(facts, titled=False))
-            view.setMinimumHeight(160)
-            view.setMaximumHeight(260)
-            amounts.body.addWidget(view)
+            amounts = Disclosure("Amounts and verification", inline=True)
+            amounts.body.addWidget(amounts_panel(facts, titled=False), alignment=Qt.AlignmentFlag.AlignTop)
             layout.addWidget(amounts)
         if self.refs:
             paths = {ref.source_id: ref.locator for ref in snapshot.intake_refs}
-            evidence = QListWidget()
-            evidence.setAccessibleName("Evidence references")
-            for ref in self.refs:
+            layout.addWidget(rule())
+            layout.addWidget(label("Supporting evidence", strong=True))
+            evidence = None
+            if len(self.refs) == 1:
+                ref = self.refs[0]
                 path = paths.get(ref.source_id, ref.source_id)
-                evidence.addItem(QListWidgetItem(file_icon(path), f"{path}  ·  {ref.locator}"))
-            evidence.setFixedHeight(min(evidence.count(), 4) * evidence.sizeHintForRow(0) + SPACE)
-            layout.addWidget(evidence)
+                source = label(evidence_title(path, ref.locator))
+                source.setToolTip(path)
+                layout.addWidget(FileLabel(source, path))
+            else:
+                evidence = QListWidget()
+                evidence.setAccessibleName("Evidence references")
+                for ref in self.refs:
+                    path = paths.get(ref.source_id, ref.source_id)
+                    item = QListWidgetItem(file_icon(path), evidence_title(path, ref.locator))
+                    item.setToolTip(f"{path}\n{ref.locator}" if path != ref.locator else path)
+                    evidence.addItem(item)
+                evidence.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+                evidence.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                evidence.setFixedHeight(min(evidence.count(), 4) * evidence.sizeHintForRow(0) + TIGHT)
+                evidence.setCurrentRow(0)
+                layout.addWidget(evidence)
+
+            def selected_ref():
+                return self.refs[evidence.currentRow() if evidence is not None else 0]
+
             self.evidence_status = status_label()
             evidence_actions = QHBoxLayout()
-            open_evidence = button("Preview evidence",
-                                   lambda: self.open_evidence(self.refs[evidence.currentRow()], paths),
+            evidence_actions.setSpacing(SPACE)
+            open_evidence = button("Preview evidence", lambda: self.open_evidence(selected_ref(), paths),
                                    icon_name="file-search")
-            save_copy = button("Save evidence copy…",
-                               lambda: self.save_evidence(self.refs[evidence.currentRow()], paths), icon_name="download")
+            save_copy = button("Save evidence copy…", lambda: self.save_evidence(selected_ref(), paths),
+                               icon_name="download")
             evidence_actions.addStretch()
-            for action in (save_copy, open_evidence):
-                evidence_actions.addWidget(action)
+            evidence_actions.addWidget(save_copy)
+            evidence_actions.addWidget(open_evidence)
 
-            def select_reference(row):
-                open_evidence.setEnabled(row >= 0)
-                save_copy.setEnabled(row >= 0)
+            if evidence is not None:
+                def select_reference(row):
+                    open_evidence.setEnabled(row >= 0)
+                    save_copy.setEnabled(row >= 0)
 
-            evidence.currentRowChanged.connect(select_reference)
-            evidence.itemDoubleClicked.connect(lambda _: open_evidence.click())
-            evidence.setCurrentRow(0)
+                evidence.currentRowChanged.connect(select_reference)
+                evidence.itemDoubleClicked.connect(lambda _: open_evidence.click())
             layout.addLayout(evidence_actions)
             layout.addWidget(self.evidence_status)
             self.evidence_error = Details()
@@ -1017,10 +1062,21 @@ class RecordDialog(QDialog):
             controls.addWidget(action)
         if reviewable and attachment:
             controls.addWidget(button(attachment, self.attach, primary=True, role="yellow", icon_name="paperclip"))
-        layout.addStretch()
-        layout.addLayout(controls)
-        height = 580 if hasattr(self, "note") else max(300, layout.sizeHint().height())
-        self.resize(min(760, parent.width() - 24) if parent else 760, height)
+        outer.addLayout(controls)
+        width = min(760, parent.width() - 24) if parent else 760
+        self.resize(width, self.height())
+        self.fit_content()
+        for section in body.findChildren(Disclosure):
+            section.toggle.toggled.connect(self.fit_content)
+
+    def fit_content(self):
+        width = self.width() - 2 * INSET
+        body_height = self.body_layout.totalHeightForWidth(width)
+        if body_height < 0:
+            body_height = self.body_layout.sizeHint().height()
+        chrome_height = self.layout().minimumSize().height() - self.body_scroll.minimumHeight()
+        self.resize(self.width(), min(max(220, chrome_height + body_height),
+                                      self.screen().availableGeometry().height() - 64))
 
     def acknowledge_finding(self, finding):
         decision = acknowledgement_dialog(self, finding, self.snapshot)
@@ -1035,6 +1091,7 @@ class RecordDialog(QDialog):
             return
         self.note = QPlainTextEdit()
         self.note.setAccessibleName("Draft note")
+        self.note.setFixedHeight(max(72, self.note.fontMetrics().height() * 4))
         self.note_status = status_label()
         self.note_details = Details()
         self.retry_note = button("Retry note save", self.save_note, primary=True, role="red")

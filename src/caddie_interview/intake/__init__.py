@@ -15,6 +15,7 @@ import math
 import re
 import subprocess
 import tempfile
+from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
@@ -577,6 +578,89 @@ def _quality(text: str) -> int:
     return amounts * 2 + lines
 
 
+def _ocr_pdf_invoice(content: bytes) -> tuple[str, str | None]:
+    """OCR a scan-only invoice PDF, preferring the candidate whose parsed fields
+    and arithmetic agree. Deskewing is a fallback, not the default."""
+    with tempfile.TemporaryDirectory() as directory:
+        pdf_path = Path(directory) / "statement.pdf"
+        pdf_path.write_bytes(content)
+        prefix = Path(directory) / "page"
+        result = subprocess.run(["pdftoppm", "-png", "-r", "200", str(pdf_path), str(prefix)], capture_output=True)
+        if result.returncode != 0:
+            return "", None
+        texts: list[str] = []
+        unreliable: str | None = None
+        for image in sorted(Path(directory).glob("page-*.png")):
+            text, issue = _ocr_image_invoice(image)
+            texts.append(text)
+            if issue:
+                unreliable = issue
+        return "\n".join(texts), unreliable
+
+
+def _ocr_image_invoice(image: Path) -> tuple[str, str | None]:
+    """OCR an invoice photo or scan.
+
+    Returns (text, issue). The straightened candidate is used when its parsed
+    fields and arithmetic agree better than the original; otherwise the
+    text-count score picks the fallback. When neither candidate supports a
+    reliable amount, issue is set so the caller can leave amounts unverified
+    and flag the invoice for review.
+    """
+    original = _ocr_psm(image, "3")
+    angle = _detect_rotation(image)
+    if abs(angle) < 0.5:
+        return original, None
+    try:
+        with Image.open(image) as source:
+            rotated = source.rotate(angle, resample=Image.BILINEAR, fillcolor="white", expand=True)
+        with tempfile.TemporaryDirectory() as directory:
+            straightened_path = Path(directory) / "straightened.png"
+            rotated.save(straightened_path)
+            straightened = _ocr_psm(straightened_path, "3")
+        candidates = [("original", original), ("straightened", straightened)]
+        scored = [(name, text, _invoice_consistency(text)) for name, text in candidates]
+        best = max(scored, key=lambda item: (item[2], _quality(item[1])))
+        if best[2] > 0:
+            return best[1], None
+        # Neither candidate supports a reliable amount: fall back to the
+        # text-count score and flag the invoice for review.
+        return max(scored, key=lambda item: _quality(item[1]))[1], "ocr-unreliable"
+    except Exception:  # noqa: BLE001 - fall back to the unrotated image
+        return original, None
+
+
+def _ocr_image_invoice_bytes(content: bytes) -> tuple[str, str | None]:
+    with tempfile.TemporaryDirectory() as directory:
+        image_path = Path(directory) / "invoice.img"
+        image_path.write_bytes(content)
+        return _ocr_image_invoice(image_path)
+
+
+def _invoice_consistency(text: str) -> int:
+    """Score a candidate by whether its parsed fields and arithmetic agree."""
+    parsed = _extract_invoice_text(text, None)
+    if parsed is None:
+        return 0
+    vendor, number, invoice_date, due_date, lines, subtotal, hst, other_tax, gross, hst_rate = parsed
+    if not number or invoice_date is None:
+        return 0
+    score = 0
+    if vendor:
+        score += 1
+    score += 1  # invoice number is present
+    line_sum = sum(line[3] for line in lines if line[3] is not None)
+    if subtotal is not None and line_sum and abs(line_sum - subtotal) <= 2:
+        score += 3
+    if subtotal is not None and gross is not None:
+        expected = subtotal + (hst or 0) + (other_tax or 0)
+        if abs(expected - gross) <= 2:
+            score += 3
+    if hst_rate is not None:
+        score += 1
+    return score
+
+
 def _detect_rotation(image: Path) -> float:
     """Estimate the clockwise rotation angle (degrees) of a page."""
     ocr = subprocess.run(["tesseract", str(image), "-", "--psm", "11", "tsv"], capture_output=True)
@@ -622,12 +706,13 @@ def _detect_rotation(image: Path) -> float:
 
 def _parse_invoice(source: Source, scope: Scope) -> tuple[Invoice | None, ExceptionItem | None]:
     suffix = Path(source.relative_path).suffix.lower()
+    unreliable = None
     if suffix == ".pdf":
         text = _pdf_text(source.content)
         if not text.strip():
-            text = _ocr_pdf(source.content)
+            text, unreliable = _ocr_pdf_invoice(source.content)
     else:
-        text = _ocr_image(source.content)
+        text, unreliable = _ocr_image_invoice_bytes(source.content)
     if not text.strip():
         return None, ExceptionItem(
             f"invoice-unreadable:{source.id[:8]}", source.id, "invoice-unreadable",
@@ -659,6 +744,11 @@ def _parse_invoice(source: Source, scope: Scope) -> tuple[Invoice | None, Except
         for line_desc, line_qty, line_price, line_amount in lines
     )
 
+    hst_rate_claim = None
+    if hst_rate is not None:
+        hst_rate_claim = Claim(f"hst-rate:{invoice_number}", hst_rate, "verified",
+                              (SourceRef(source.id, "page 1, totals area"),))
+
     subtotal_claim = Claim(f"subtotal:{invoice_number}", subtotal, "verified" if subtotal is not None else "unverified", refs,
                            None if subtotal is not None else "Subtotal not readable")
     if hst is None and hst_rate is not None:
@@ -676,7 +766,24 @@ def _parse_invoice(source: Source, scope: Scope) -> tuple[Invoice | None, Except
 
     line_sum = sum(line.amount_cents for line in invoice_lines if line.amount_cents is not None)
     verification_issue = None
-    if subtotal is not None and line_sum and line_sum != subtotal:
+    if unreliable:
+        # Neither OCR candidate supports a reliable amount: leave the amounts
+        # unverified and flag the invoice for review.
+        subtotal_claim = replace(subtotal_claim, status="unverified",
+                                 reason="Amounts unverified: OCR did not agree")
+        hst_claim = replace(hst_claim, status="unverified",
+                            reason="Amounts unverified: OCR did not agree")
+        other_tax_claim = replace(other_tax_claim, status="unverified",
+                                  reason="Amounts unverified: OCR did not agree")
+        gross_claim = replace(gross_claim, status="unverified",
+                              reason="Amounts unverified: OCR did not agree")
+        verification_issue = ExceptionItem(
+            f"invoice-unreliable:{invoice_number}", f"invoice:{invoice_number}",
+            "ocr-unreliable",
+            "Neither OCR candidate supports a reliable amount; amounts left unverified",
+            refs,
+        )
+    elif subtotal is not None and line_sum and line_sum != subtotal:
         verification_issue = ExceptionItem(
             f"invoice-lines-mismatch:{invoice_number}", f"invoice:{invoice_number}",
             "invoice-lines-mismatch",
@@ -695,6 +802,7 @@ def _parse_invoice(source: Source, scope: Scope) -> tuple[Invoice | None, Except
         hst=hst_claim,
         other_tax=other_tax_claim,
         gross_total=gross_claim,
+        hst_rate=hst_rate_claim,
     )
     return invoice, verification_issue
 
@@ -775,7 +883,7 @@ def _extract_invoice_text(text: str, source: Source):
     gross = _total_from_lines(raw_lines, ("Balance due", "Total due", "Total amount due"))
 
     # The printed rate may be visible even when the tax amount is obscured.
-    rate_match = re.search(r"HST\s+(\d+(?:\.\d+)?)\s*%", text)
+    rate_match = re.search(r"HST\s*(?:\()?(\d+(?:\.\d+)?)\s*%", text)
     hst_rate = Decimal(rate_match.group(1)) if rate_match else None
 
     return vendor, invoice_number, invoice_date, due_date, lines_data, subtotal, hst, other_tax, gross, hst_rate

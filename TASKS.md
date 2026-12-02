@@ -21,6 +21,8 @@
 
 ## Done
 
+- Rerun both close gates and the full suite after Intake and Spend adopt the printed HST rate claim. Verify Atlas AAH-04970 and Clearwater CDL-06120 in the September workbook.
+- Add the optional printed HST rate claim to the [shared invoice contract](docs/handoffs/CONTRACTS.md), with HST cents kept separately.
 - Verify the September workbook, one-page PDF, and backup recovery, and check October's payable carry-forward, payment allocation, and revised evidence before releasing Desktop.
 - Resolve carried contract evidence by source ID across three periods while preserving each revision's active packet. See the [Workspace contract](docs/handoffs/CONTRACTS.md#public-entry-points).
 - Review both screen mockup passes and record what to keep, disclose on demand, or defer. See [mockup review](docs/MOCKUP-REVIEW.md).

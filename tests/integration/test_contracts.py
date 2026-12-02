@@ -5,6 +5,19 @@ from importlib import import_module
 
 import pytest
 
+from caddie_interview.contracts import Claim
+from tests.fixtures import invoice
+
+
+def test_invoice_keeps_printed_hst_rate_separate_from_amount():
+    existing = invoice()
+    rate = Claim("printed-hst-rate", Decimal("13"), "verified", existing.hst.refs)
+    with_rate = invoice(hst_rate=rate)
+
+    assert existing.hst_rate is None
+    assert with_rate.hst_rate == rate
+    assert with_rate.hst.value == 161
+
 
 def test_shared_records_preserve_typed_evidence_and_unknown_totals():
     try:

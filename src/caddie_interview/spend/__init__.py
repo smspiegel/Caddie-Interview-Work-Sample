@@ -13,7 +13,7 @@ import re
 from calendar import monthrange
 from dataclasses import replace
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from ..contracts import (
     Allocation,
@@ -80,7 +80,7 @@ def review(data: IntakeResult, bank: BankResult, carry: CarryForward) -> SpendRe
         rows.append(row)
         payable_rows.append(row)
 
-    allocations_by_index = _allocate_payments(
+    allocations_by_index, allocation_exceptions = _allocate_payments(
         pmt_journals, rows, invoice_rows, payable_rows, bank_confirmed,
     )
 
@@ -106,6 +106,7 @@ def review(data: IntakeResult, bank: BankResult, carry: CarryForward) -> SpendRe
     figures = _report_figures(final_rows, data.scope, comparisons)
 
     exceptions = list(comparison_exceptions)
+    exceptions.extend(allocation_exceptions)
     exceptions.extend(_row_exceptions(final_rows))
 
     return SpendResult(
@@ -236,9 +237,9 @@ def _best_subtotal(row):
 def _calculated_gross(invoice, subtotal, line_ref):
     """Recalculate the gross from the invoice's own tax evidence.
 
-    Uses the verified HST and other-tax claims when available (e.g. the
-    HST-exempt Harbour Insurance case). When the printed totals are obscured,
-    falls back to the printed 13% HST rate (Clearwater CDL-06120).
+    Resolves HST and other tax separately. Keeps verified printed amounts,
+    calculates missing HST from the verified printed rate where available,
+    and verifies the gross only when every required component is supported.
     """
     hst_claim = invoice.hst
     hst_value = hst_claim.value if hst_claim is not None and hst_claim.value is not None else None
@@ -246,19 +247,49 @@ def _calculated_gross(invoice, subtotal, line_ref):
     other_tax_value = other_claim.value if other_claim is not None and other_claim.value is not None else None
     hst_verified = hst_claim is not None and hst_claim.value is not None and hst_claim.status == "verified"
     other_tax_verified = other_claim is not None and other_claim.value is not None and other_claim.status == "verified"
-    if hst_value is None and other_tax_value is None:
-        # No readable tax evidence: fall back to the printed 13% HST rate.
-        hst_value = int((Decimal(subtotal) * _HST_RATE).quantize(Decimal(1), rounding=ROUND_HALF_UP))
-        other_tax_value = 0
-        reason = "Printed tax evidence is obscured; calculated gross uses the printed 13% HST rate"
-    elif other_claim is not None and other_claim.value is None:
-        reason = "Other tax unavailable; calculated gross excludes it"
+
+    # Resolve the HST component.
+    hst = 0
+    hst_supported = False
+    hst_refs: list = []
+    hst_reason = None
+    if hst_verified:
+        hst = hst_value
+        hst_supported = True
+        hst_refs = list(hst_claim.refs if hst_claim is not None else ())
     else:
-        reason = None
-    gross = subtotal + (hst_value or 0) + (other_tax_value or 0)
-    # Only invoice-specific tax evidence supports a verified calculated tax amount.
-    status = "verified" if (hst_verified or other_tax_verified) else "unverified"
-    return Claim(f"{invoice.id}:calculated-gross", gross, status, line_ref, reason)
+        rate_claim = getattr(invoice, "hst_rate", None)
+        if rate_claim is not None and rate_claim.value is not None and rate_claim.status == "verified":
+            try:
+                rate = rate_claim.value / Decimal(100)
+            except InvalidOperation:
+                rate = None
+            if rate is not None and rate > 0:
+                hst = int((Decimal(subtotal) * rate).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+                hst_supported = True
+                hst_refs = list(rate_claim.refs)
+                hst_reason = "Printed totals are obscured; calculated gross uses the invoice's printed HST rate"
+        if not hst_supported:
+            # No invoice-specific rate evidence: fall back to the printed 13%.
+            hst = int((Decimal(subtotal) * _HST_RATE).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+            hst_reason = "Printed tax evidence is obscured; calculated gross uses the printed 13% HST rate"
+
+    # Resolve the other-tax component.
+    other_tax = 0
+    other_tax_supported = False
+    other_tax_refs: list = []
+    if other_tax_verified:
+        other_tax = other_tax_value
+        other_tax_supported = True
+        other_tax_refs = list(other_claim.refs if other_claim is not None else ())
+
+    gross = subtotal + hst + other_tax
+    refs = _unique_refs((*line_ref, *hst_refs, *other_tax_refs))
+    reason = hst_reason
+    if not other_tax_supported and other_claim is not None and other_claim.value is None:
+        reason = "; ".join(part for part in (reason, "Other tax unavailable; calculated gross excludes it") if part)
+    status = "verified" if hst_supported else "unverified"
+    return Claim(f"{invoice.id}:calculated-gross", gross, status, refs, reason)
 
 
 def _invoice_row(invoice: Invoice, ap_lines: list | None) -> RegisterRow:
@@ -387,7 +418,7 @@ def _allocate_payments(pmt_journals, rows, invoice_rows, payable_rows, bank_conf
                     if row.invoice_id is None and row.invoice_number is None and _normalize_vendor(row.vendor) == _normalize_vendor(counterparty):
                         targets.append((index, row.id))
                         break
-        return targets
+        return targets, len(numbers)
 
     def bank_ref_for(lines):
         return next((bank_confirmed[line.id] for line in lines if line.id in bank_confirmed), None)
@@ -401,11 +432,25 @@ def _allocate_payments(pmt_journals, rows, invoice_rows, payable_rows, bank_conf
         return "bank-confirmed" if bank_ref is not None else "GL-only"
 
     prepared = []
+    exceptions: list[ExceptionItem] = []
     for lines in pmt_journals.values():
         amount = _pmt_amount(lines)
         if amount <= 0:
             continue
-        targets = targets_for(lines)
+        targets, named_count = targets_for(lines)
+        if named_count > 1 and len(targets) < named_count:
+            # The payment names bills we cannot fully resolve: leave it open
+            # for review rather than guess a split.
+            if targets:
+                known_id = targets[0][1]
+                exceptions.append(ExceptionItem(
+                    f"batch-unsupported:{known_id}",
+                    known_id,
+                    "batch-unsupported",
+                    "Payment names multiple invoices but only one resolves; left open for review",
+                    _unique_refs(line.source for line in lines),
+                ))
+            continue
         if not targets:
             # Reference does not support an invoice or payable match: leave the
             # payment unallocated rather than guess.
@@ -467,7 +512,7 @@ def _allocate_payments(pmt_journals, rows, invoice_rows, payable_rows, bank_conf
                 basis=bank_basis(lines, bank_ref),
             ))
 
-    return allocations_by_index
+    return allocations_by_index, exceptions
 
 
 def _ending_payables(openings, allocations_by_index, rows, scope, invoices):
@@ -507,6 +552,8 @@ def _ending_payables(openings, allocations_by_index, rows, scope, invoices):
 
     ending = []
     for payable in openings:
+        if payable.id in cleared_ids:
+            continue
         paid = verified_paid.get(payable.id, 0)
         outstanding = payable.outstanding_cents - paid
         if outstanding > 0:
@@ -753,7 +800,7 @@ def _row_exceptions(rows):
                 f"payment-vs-booked:{row.id}",
                 row.id,
                 "payment-vs-booked",
-                f"Booked ${row.booked_gross.value / 100:.2f} vs paid ${row.paid.value / 100:.2f}; ${abs(difference) / 100:.2f} to investigate",
+                f"Booked ${row.booked_gross.value / 100:.2f} vs paid ${row.paid.value / 100:.2f}; ${abs(difference) / 100:.2f} booked residual under review",
                 refs,
             ))
         if row.calculated_subtotal is not None:

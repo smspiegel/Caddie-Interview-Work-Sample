@@ -549,3 +549,175 @@ def test_calculated_gross_is_unverified_without_invoice_specific_tax_evidence():
     # The 13% fallback is an estimate; it is not verified without tax evidence.
     assert row.calculated_gross.value == 238_487
     assert row.calculated_gross.status == "unverified"
+
+
+def test_payment_naming_two_invoices_with_one_resolution_stays_open():
+    src = _source("invoices/mixed.pdf", "invoice", b"mixed fixture")
+    ref = _ref(src, "page 1")
+
+    def invoice(number, subtotal):
+        return Invoice(
+            f"invoice:{number}", "Atlas Animal Health Distribution", number, date(2026, 9, 4), None,
+            (InvoiceLine("Work", Decimal("1"), Decimal("1.00"), subtotal, ref),),
+            Claim("subtotal", subtotal, "verified", (ref,)),
+            Claim("hst", None, "unverified", (ref,)),
+            Claim("other-tax", None, "unverified", (ref,)),
+            Claim("gross", subtotal, "verified", (ref,)),
+        )
+
+    known = invoice("AAH-1001", 100_000)
+    ap = _ap_journal("JE-A", "5010", "Medical supplies", "Atlas Animal Health Distribution",
+                     "Invoice AAH-1001", 100_000, 0)
+    pmt = _pmt_journal("JE-MIX", "Atlas Animal Health Distribution",
+                       "EFT, invoices AAH-1001 and AAH-9999", 250_000)
+
+    data = IntakeResult(
+        scope=SCOPE,
+        gl_lines=tuple(ap + pmt),
+        invoices=(known,),
+    )
+
+    result = review(data, BankResult(), CarryForward())
+
+    row = next(item for item in result.register if item.invoice_number == "AAH-1001")
+    # The full payment is not applied to the one known invoice.
+    assert row.allocations == ()
+    assert row.paid is None
+    # The known invoice stays open rather than being paid by the unknown half.
+    payable = next((item for item in result.ending_payables if item.invoice_number == "AAH-1001"), None)
+    assert payable is not None
+    assert payable.outstanding_cents == 100_000
+    # The unresolved allocation is kept open for review.
+    exception = next((item for item in result.exceptions if item.code == "batch-unsupported"), None)
+    assert exception is not None
+    assert exception.subject_id == row.id
+
+
+def test_batch_exact_cover_clears_opening_payables_too():
+    tracker_src = _source("Tracking_Workbook_Lakeshore.xlsx", "tracking", b"tracking fixture")
+    payable_ref = _ref(tracker_src, "Open payables!A2")
+    payable = Payable(
+        "payable:lh-02507", "Lakeshore Hydro", "LH-02507",
+        date(2026, 8, 14), date(2026, 9, 13), 168_606, payable_ref,
+    )
+    src = _source("invoices/current.pdf", "invoice", b"current fixture")
+    ref = _ref(src, "page 1")
+    current = Invoice(
+        "invoice:AAH-1001", "Atlas Animal Health Distribution", "AAH-1001", date(2026, 9, 4), None,
+        (InvoiceLine("Work", Decimal("1"), Decimal("1.00"), 100_000, ref),),
+        Claim("subtotal", 100_000, "verified", (ref,)),
+        Claim("hst", None, "unverified", (ref,)),
+        Claim("other-tax", None, "unverified", (ref,)),
+        Claim("gross", 100_000, "verified", (ref,)),
+    )
+    ap = _ap_journal("JE-A", "5010", "Medical supplies", "Atlas Animal Health Distribution",
+                     "Invoice AAH-1001", 100_000, 0)
+    pmt = _pmt_journal("JE-BATCH", "Atlas Animal Health Distribution",
+                       "EFT, invoices LH-02507 and AAH-1001", 268_606)
+
+    data = IntakeResult(
+        scope=SCOPE,
+        gl_lines=tuple(ap + pmt),
+        invoices=(current,),
+        opening_payables=(payable,),
+    )
+
+    result = review(data, BankResult(), CarryForward())
+
+    # The batch exactly covers both named bills; both are cleared.
+    assert not [item for item in result.ending_payables if item.invoice_number in ("LH-02507", "AAH-1001")]
+
+
+def test_clearwater_uses_structured_rate_for_calculated_gross():
+    data, ap, pmt = _clearwater_intake()
+    invoice = data.invoices[0]
+    rate_ref = SourceRef(invoice.lines[0].source.source_id, "page 1, tax")
+    invoice = replace(
+        invoice,
+        hst_rate=Claim("hst-rate:CDL-06120", Decimal("13"), "verified", (rate_ref,)),
+    )
+    data = replace(data, invoices=(invoice,))
+    bank, bank_line = _clearwater_bank_match(pmt)
+
+    result = review(data, bank, CarryForward())
+
+    row = next(item for item in result.register if item.invoice_number == "CDL-06120")
+    # Decimal("13") points applied to $2,110.50 gives $2,384.87 after rounding.
+    assert row.calculated_gross.value == 238_487
+    assert row.calculated_gross.status == "verified"
+    assert any(ref.locator == "page 1, tax" for ref in row.calculated_gross.refs)
+    # The printed gross stays obscured.
+    assert row.printed_gross.value is None
+    assert row.printed_gross.status == "unverified"
+    # The $500 stays a booked residual under review.
+    gap = next((item for item in result.exceptions if item.code == "payment-vs-booked"), None)
+    assert gap is not None
+    assert "booked residual under review" in gap.message
+
+
+def test_verified_other_tax_does_not_short_circuit_the_rate_calculation():
+    src = _source("invoices/rate-check.pdf", "invoice", b"rate fixture")
+    ref = _ref(src, "page 1")
+    rate_ref = _ref(src, "page 1, tax")
+    invoice = Invoice(
+        "invoice:RATE-1", "Example Vendor", "RATE-1", date(2026, 9, 4), None,
+        (InvoiceLine("Work", Decimal("1"), Decimal("100.00"), 10_000, ref),),
+        Claim("subtotal", 10_000, "verified", (ref,)),
+        Claim("hst", None, "unverified", (ref,), "Printed HST is obscured"),
+        Claim("other-tax", 100, "verified", (ref,)),
+        Claim("gross", None, "unverified", (ref,), "Gross total is obscured"),
+        Claim("hst-rate", Decimal("13"), "verified", (rate_ref,)),
+    )
+    data = IntakeResult(scope=SCOPE, gl_lines=(), invoices=(invoice,))
+
+    result = review(data, BankResult(), CarryForward())
+
+    row = next(item for item in result.register if item.invoice_number == "RATE-1")
+    # HST calculated from the verified printed rate + verified other tax.
+    assert row.calculated_gross.value == 11_400
+    assert row.calculated_gross.status == "verified"
+    assert any(ref_.locator == "page 1, tax" for ref_ in row.calculated_gross.refs)
+
+
+def test_missing_other_tax_keeps_gross_verified_from_rate_only():
+    src = _source("invoices/rate-only.pdf", "invoice", b"rate fixture")
+    ref = _ref(src, "page 1")
+    rate_ref = _ref(src, "page 1, tax")
+    invoice = Invoice(
+        "invoice:RATE-2", "Example Vendor", "RATE-2", date(2026, 9, 4), None,
+        (InvoiceLine("Work", Decimal("1"), Decimal("100.00"), 10_000, ref),),
+        Claim("subtotal", 10_000, "verified", (ref,)),
+        Claim("hst", None, "unverified", (ref,), "Printed HST is obscured"),
+        Claim("other-tax", None, "unverified", (ref,), "Other tax is obscured"),
+        Claim("gross", None, "unverified", (ref,), "Gross total is obscured"),
+        Claim("hst-rate", Decimal("13"), "verified", (rate_ref,)),
+    )
+    data = IntakeResult(scope=SCOPE, gl_lines=(), invoices=(invoice,))
+
+    result = review(data, BankResult(), CarryForward())
+
+    row = next(item for item in result.register if item.invoice_number == "RATE-2")
+    # HST from the verified rate; other tax unavailable and not required.
+    assert row.calculated_gross.value == 11_300
+    assert row.calculated_gross.status == "verified"
+
+
+def test_unverified_rate_keeps_gross_unverified_even_with_verified_other_tax():
+    src = _source("invoices/bad-rate.pdf", "invoice", b"rate fixture")
+    ref = _ref(src, "page 1")
+    invoice = Invoice(
+        "invoice:RATE-3", "Example Vendor", "RATE-3", date(2026, 9, 4), None,
+        (InvoiceLine("Work", Decimal("1"), Decimal("100.00"), 10_000, ref),),
+        Claim("subtotal", 10_000, "verified", (ref,)),
+        Claim("hst", None, "unverified", (ref,), "Printed HST is obscured"),
+        Claim("other-tax", 100, "verified", (ref,)),
+        Claim("gross", None, "unverified", (ref,), "Gross total is obscured"),
+        Claim("hst-rate", Decimal("13"), "unverified", (ref,), "Printed rate is not confirmed"),
+    )
+    data = IntakeResult(scope=SCOPE, gl_lines=(), invoices=(invoice,))
+
+    result = review(data, BankResult(), CarryForward())
+
+    row = next(item for item in result.register if item.invoice_number == "RATE-3")
+    assert row.calculated_gross.value == 11_400
+    assert row.calculated_gross.status == "unverified"

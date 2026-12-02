@@ -1,6 +1,7 @@
 """Intake parsing tests for the Lakeshore September packet."""
 
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 from caddie_interview.contracts import Scope
@@ -80,6 +81,15 @@ def test_clearwater_cdl_06120_keeps_lines_with_obscured_totals():
     assert invoice.gross_total.status == "unverified"
     assert invoice.gross_total.value is None
     assert invoice.gross_total.reason
+
+    # The printed rate is visible even though the tax amount is obscured.
+    assert invoice.hst_rate is not None
+    assert invoice.hst_rate.value == Decimal("13")
+    assert invoice.hst_rate.status == "verified"
+    assert invoice.hst_rate.refs
+    assert invoice.hst.value is None
+    assert invoice.hst.status == "unverified"
+    assert invoice.hst.reason
 
 
 def test_contracts_parse_signed_agreement_and_amendment_as_distinct_versions():
@@ -187,3 +197,27 @@ def test_rotated_invoice_fixture_preserves_fields_and_amounts(tmp_path):
     assert "200.00" in text
     assert "26.00" in text
     assert "226.00" in text
+
+
+def test_hst_rate_absent_when_no_rate_is_readable():
+    result = _result()
+    invoice = next(item for item in result.invoices if item.invoice_number == "HIB-07689")
+    assert invoice.hst_rate is None
+    assert invoice.hst.value == 0
+
+
+def test_aa_h_04970_regression_subtotal_hst_gross():
+    """Regression: IMG_2999 (AAH-04970) is a rotated scan where the
+    unstraightened OCR misreads the amounts. The straightened candidate must be
+    preferred when its parsed fields and arithmetic agree."""
+    result = _result()
+    invoice = next(item for item in result.invoices if item.invoice_number == "AAH-04970")
+    assert invoice.subtotal.value == 95_545
+    assert invoice.subtotal.status == "verified"
+    assert invoice.hst.value == 12_421
+    assert invoice.hst.status == "verified"
+    assert invoice.gross_total.value == 107_966
+    assert invoice.gross_total.status == "verified"
+    assert sum(line.amount_cents for line in invoice.lines) == 95_545
+    assert invoice.hst_rate is not None
+    assert invoice.hst_rate.value == Decimal("13")

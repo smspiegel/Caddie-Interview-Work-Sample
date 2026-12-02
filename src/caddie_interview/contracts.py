@@ -138,6 +138,7 @@ class Invoice:
     hst: Claim[int]
     other_tax: Claim[int]
     gross_total: Claim[int]
+    hst_rate: Claim[Decimal] | None = None
 
 
 @dataclass(frozen=True)

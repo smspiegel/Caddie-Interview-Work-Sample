@@ -2,54 +2,76 @@
 
 from datetime import datetime
 from pathlib import Path
-from sqlite3 import Error as SQLiteError
+from sqlite3 import OperationalError
 
-from PySide6.QtWidgets import QDialog, QFileDialog, QVBoxLayout
+from PySide6.QtCore import Qt, Slot
+from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout
 
-from .ui_kit import apply_theme, button, confirm, heading, label, status
+from .jobs import LocalJob
+from .ui_kit import Details, button, confirm, dialog_layout, heading, label, rule, status, status_label
 
 
 class WorkspaceSettings(QDialog):
     def __init__(self, coordinator, backup=None, parent=None):
         super().__init__(parent)
-        apply_theme(self)
         self.coordinator, self.backup = coordinator, backup
-        self.setWindowTitle("Workspace settings")
-        layout = QVBoxLayout(self)
-        layout.addWidget(heading("Backup and restore"))
+        self.job = self.failed_job = None
+        layout = dialog_layout(self, "Workspace settings", "Protect this workspace or restore a backup into a separate file.")
         path = getattr(coordinator.workspace, "path", None)
         if path:
-            layout.addWidget(label(f"Workspace\n{path}"))
-        self.backup_detail = label()
+            layout.addWidget(heading("Current workspace"))
+            layout.addWidget(label(str(path), muted=True))
+            layout.addWidget(rule())
+        layout.addWidget(heading("Backup and restore"))
+        self.backup_detail = label(strong=True)
+        self.backup_time = label(muted=True)
         layout.addWidget(self.backup_detail)
+        layout.addWidget(self.backup_time)
         self.show_backup()
-        layout.addWidget(button("Back up workspace…", self.create_backup, primary=True))
-        layout.addWidget(button("Restore as new workspace…", self.restore))
-        self.feedback = label()
-        layout.addWidget(self.feedback)
-        layout.addWidget(button("Close", self.accept))
-        self.resize(460, 260)
+
+        self.backup_button = button("Back up workspace…", self.create_backup, primary=True)
+        self.restore_button = button("Restore as new workspace…", self.restore)
+        layout.addWidget(self.backup_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.restore_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        feedback = QHBoxLayout()
+        self.feedback = status_label()
+        self.retry = button("Retry", self.retry_job, primary=True)
+        self.retry.hide()
+        feedback.addWidget(self.feedback, 1)
+        feedback.addWidget(self.retry)
+        layout.addLayout(feedback)
+        self.details = Details()
+        layout.addWidget(self.details)
+        self.restored_path = label(muted=True)
+        self.restored_path.hide()
+        layout.addWidget(self.restored_path)
+        layout.addStretch()
+        self.close_button = button("Close", self.accept, quiet=True)
+        layout.addWidget(self.close_button, alignment=Qt.AlignmentFlag.AlignRight)
+        self.resize(min(620, parent.width() - 32) if parent else 620, 510)
 
     def show_backup(self):
         if self.backup:
             path, timestamp = self.backup
-            self.backup_detail.setText(f"Last verified backup\n{path}\n{timestamp:%Y-%m-%d %H:%M %Z}")
+            self.backup_detail.setText(str(path))
+            self.backup_time.setText(f"Last verified backup: {timestamp:%Y-%m-%d %H:%M %Z}")
         else:
             self.backup_detail.setText("No backup verified in this session.")
+            self.backup_time.clear()
 
     def create_backup(self):
         name, _ = QFileDialog.getSaveFileName(self, "Save verified backup",
                                               str(self.backup[0]) if self.backup else "")
         if not name:
             return
-        try:
-            self.coordinator.backup(Path(name))
-        except (ValueError, OSError, SQLiteError) as error:
-            status(self.feedback, f"Backup failed. {error}", "error")
-        else:
-            self.backup = (Path(name), datetime.now().astimezone())
+        path = Path(name)
+
+        def verified(_):
+            self.backup = (path, datetime.now().astimezone())
             self.show_backup()
-            status(self.feedback, "")
+            status(self.feedback, "Backup verified.", "saved")
+
+        self.start_job("Back up workspace", lambda: self.coordinator.backup(path), verified)
 
     def restore(self):
         backup, _ = QFileDialog.getOpenFileName(self, "Choose workspace backup",
@@ -63,9 +85,47 @@ class WorkspaceSettings(QDialog):
             "Restore workspace",
         ):
             return
-        try:
-            self.coordinator.restore(Path(backup), Path(destination))
-        except (ValueError, OSError, SQLiteError) as error:
-            status(self.feedback, f"Restore failed. {error}", "error")
+
+        def restored(_):
+            status(self.feedback, "Workspace restored and verified.", "saved")
+            self.restored_path.setText(destination)
+            self.restored_path.show()
+
+        self.start_job("Restore workspace", lambda: self.coordinator.restore(Path(backup), Path(destination)), restored)
+
+    def start_job(self, message, operation, on_success):
+        self.failed_job = None
+        self.retry.hide()
+        self.details.set_detail("")
+        self.restored_path.hide()
+        self.job = LocalJob(message, operation, on_success, self)
+        for control in (self.backup_button, self.restore_button, self.close_button):
+            control.setEnabled(False)
+        status(self.feedback, f"{message} in progress…", "working")
+        self.job.finished.connect(self.finish_job)
+        self.job.start()
+
+    @Slot()
+    def finish_job(self):
+        job, self.job = self.job, None
+        for control in (self.backup_button, self.restore_button, self.close_button):
+            control.setEnabled(True)
+        if job.error is None:
+            job.on_success(job.result)
+            self.close_button.setFocus()
         else:
-            status(self.feedback, f"Verified workspace restored to {destination}", "saved")
+            status(self.feedback, f"{job.message} failed. Check the selected files or destination.", "error")
+            self.details.set_detail(str(job.error))
+            if isinstance(job.error, (OSError, OperationalError)):
+                self.failed_job = (job.message, job.operation, job.on_success)
+                self.retry.show()
+                self.retry.setFocus()
+        job.deleteLater()
+
+    def retry_job(self):
+        if self.failed_job:
+            self.start_job(*self.failed_job)
+
+    def done(self, result):
+        if not self.job:
+            super().done(result)

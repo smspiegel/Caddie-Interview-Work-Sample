@@ -187,7 +187,10 @@ def test_notes_retry_without_changing_revision(qt):
     window.show()
     coordinator.note_error = True
     window.note.setPlainText("Request an unobscured scan")
-    wait_until(lambda: "Disk full" in window.note_status.text())
+    wait_until(lambda: window.note_status.property("tone") == "error")
+    assert "Disk full" not in window.note_status.text()
+    assert "Disk full" in window.note_details.value.text()
+    assert not window.note_details.value.isVisible()
     assert window.note.toPlainText() == "Request an unobscured scan"
     coordinator.note_error = False
     window.retry_note.click()
@@ -239,7 +242,9 @@ def test_attachment_cancel_preserves_record_and_confirmation_applies_it(qt, tmp_
 
     grid = window.pages.currentWidget().currentWidget().findChild(QTableWidget)
     grid.setCurrentCell(0, 0)
+    window.activateWindow()
     grid.setFocus()
+    wait_until(grid.hasFocus)
     QTest.keyClick(grid, Qt.Key.Key_Tab)
     opener = qt.focusWidget()
     assert opener.text() == "Open selected record"
@@ -343,8 +348,9 @@ def test_workspace_settings_only_restores_after_confirmation(qt, tmp_path, monke
     dialog = WorkspaceSettings(Coordinator(workspace))
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(backup), ""))
     dialog.create_backup()
+    wait_until(lambda: dialog.job is None)
     assert str(backup) in dialog.backup_detail.text()
-    assert "Last verified backup" in dialog.backup_detail.text()
+    assert "Last verified backup" in dialog.backup_time.text()
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(backup), ""))
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(restored), ""))
     dialog.show()
@@ -363,5 +369,6 @@ def test_workspace_settings_only_restores_after_confirmation(qt, tmp_path, monke
 
     QTimer.singleShot(0, accept)
     dialog.restore()
+    wait_until(lambda: dialog.job is None)
     assert Workspace(restored).latest(SCOPE) == workspace.latest(SCOPE) == snapshot
     dialog.close()

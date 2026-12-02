@@ -3,8 +3,8 @@
 from functools import cache
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, Qt, QTimer
-from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QFont, QFontDatabase, QPainter, QPen
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QColor, QFont, QFontDatabase, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -15,12 +15,16 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QTableWidget,
     QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
 
 STYLE = """
 QWidget { color: #242722; }
 QMainWindow, QDialog, QWidget#canvas { background: #f8f6ee; }
 QWidget#sidebar { background: #ebe9df; border-right: 1px solid #d1cfc3; }
+QWidget#sidebar[compact="true"] { border-right: none; border-bottom: 1px solid #d1cfc3; }
+QWidget[paper="true"] { background: #fffdf8; }
 QFrame#rule { background: #cdcbbf; border: none; }
 QScrollArea { border: none; background: transparent; }
 QWidget#inspectorBody { background: #fffdf8; }
@@ -30,12 +34,15 @@ QLabel[muted="true"] { color: #57564e; }
 QLabel[tone="error"] { color: #862c24; }
 QLabel[tone="saved"] { color: #2f583e; }
 QLabel[tone="warning"] { color: #704914; }
+QLabel[tone="working"] { color: #464e46; }
 QPushButton, QLineEdit, QPlainTextEdit, QTableWidget, QListWidget {
     background: #fffdf8; border: 2px solid transparent;
     border-radius: 3px; selection-background-color: #dce2d7; selection-color: #242722;
 }
 QPushButton, QLineEdit, QPlainTextEdit, QListWidget { border-color: #cbc8bc; }
 QPushButton { padding: 7px 14px; }
+QPushButton[quiet="true"] { background: transparent; border-color: transparent; padding-left: 6px; padding-right: 6px; }
+QPushButton[quiet="true"]:hover { background: #efede4; }
 QPushButton:hover { background: #efede4; }
 QPushButton:pressed { background: #dfdfd2; }
 QPushButton:checked { background: #dfdfd2; border-color: #a8a69a; }
@@ -56,6 +63,7 @@ QHeaderView::section {
 }
 QTableWidget::item { padding: 4px 8px; border-bottom: 1px solid #e1ded3; }
 QTabWidget::pane { border: 0; border-top: 1px solid #cdcbbf; }
+QTabWidget::tab-bar { alignment: left; }
 QTabBar::tab { background: #f8f6ee; padding: 8px 14px; border: 2px solid transparent; }
 QTabBar::tab:hover { background: #ebe9df; }
 QTabBar::tab:selected { border-bottom-color: #242722; }
@@ -67,6 +75,8 @@ QCheckBox { border: 2px solid transparent; }
 
 TYPE_SCALE = {"title": 1.6, "section": 1.25}
 DEMO_FAMILY = "Hedvig Letters Sans"
+SPACE, GAP, INSET = 8, 16, 24
+TONE_INK = {"warning": "#704914", "error": "#862c24", "saved": "#2f583e", "working": "#464e46"}
 
 
 @cache
@@ -140,28 +150,66 @@ class StatusLabel(QLabel):
     def paintEvent(self, event):
         super().paintEvent(event)
         tone = self.property("tone")
-        if not self.text() or tone not in {"warning", "error", "saved"}:
+        if not self.text() or tone not in TONE_INK:
             return
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(self.palette().color(self.foregroundRole()))
-        pen.setWidthF(1.35)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
         text_height = self.heightForWidth(self.width())
         top = max(0, (self.height() - text_height) / 2) if text_height >= 0 else 0
-        painter.translate(1, top + max(0, (self.fontMetrics().height() - 12) / 2))
-        if tone == "warning":
-            painter.drawPolygon([QPointF(6, 1), QPointF(12, 12), QPointF(0, 12)])
-            painter.drawLine(QPointF(6, 4.5), QPointF(6, 7.3))
-            painter.drawPoint(QPointF(6, 9.5))
-        elif tone == "error":
-            painter.drawEllipse(QPointF(6, 6), 5.5, 5.5)
-            painter.drawLine(QPointF(4, 4), QPointF(8, 8))
-            painter.drawLine(QPointF(4, 8), QPointF(8, 4))
-        else:
-            painter.drawPolyline([QPointF(1, 6), QPointF(4.5, 9.5), QPointF(11.5, 2)])
+        painter.translate(0, top + max(0, (self.fontMetrics().height() - 16) / 2))
+        draw_icon(painter, tone, TONE_INK[tone])
+
+
+def draw_icon(painter, name, color):
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor(color), 1.35)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+
+    def stroke(*points):
+        painter.drawPolyline([QPointF(*point) for point in points])
+
+    match name:
+        case "warning":
+            stroke((8, 2), (14, 13), (2, 13), (8, 2))
+            stroke((8, 6), (8, 8.5))
+            painter.drawPoint(QPointF(8, 10.7))
+        case "error" | "working":
+            painter.drawEllipse(QRectF(2, 2, 12, 12))
+            if name == "error":
+                stroke((6, 6), (10, 10))
+                stroke((6, 10), (10, 6))
+            else:
+                stroke((8, 5), (8, 8), (11, 8))
+        case "saved":
+            stroke((2.5, 8), (6.2, 11.5), (13.5, 4))
+        case "folder":
+            stroke((2, 13), (2, 4), (6.5, 4), (8, 6), (14, 6), (14, 13), (2, 13))
+        case "review":
+            painter.drawRoundedRect(QRectF(3, 2, 10, 12), 1, 1)
+            stroke((5.5, 6), (10.5, 6))
+            stroke((5.5, 9), (10.5, 9))
+        case "export":
+            stroke((8, 2), (8, 10))
+            stroke((5, 7), (8, 10), (11, 7))
+            stroke((2, 11), (2, 14), (14, 14), (14, 11))
+        case "back":
+            stroke((10, 3.5), (5, 8), (10, 12.5))
+        case "closed":
+            stroke((6, 3.5), (11, 8), (6, 12.5))
+        case "open":
+            stroke((3.5, 6), (8, 11), (12.5, 6))
+
+
+@cache
+def icon(name, color="#42483e"):
+    image = QPixmap(32, 32)
+    image.setDevicePixelRatio(2)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    draw_icon(painter, name, color)
+    painter.end()
+    return QIcon(image)
 
 
 def status_label():
@@ -173,24 +221,90 @@ def status(widget, text, tone=""):
     widget.setText(text)
     widget.setProperty("tone", tone)
     if isinstance(widget, StatusLabel):
-        widget.setContentsMargins(20 if text and tone in {"warning", "error", "saved"} else 0, 0, 0, 0)
+        widget.setContentsMargins(22 if text and tone in TONE_INK else 0, 0, 0, 0)
     widget.style().unpolish(widget)
     widget.style().polish(widget)
     if text and changed and widget.isVisible():
         QAccessible.updateAccessibility(QAccessibleAnnouncementEvent(widget, text))
 
 
-def button(text, slot=None, *, primary=False):
+def button(text, slot=None, *, primary=False, quiet=False, glyph=None):
     widget = QPushButton(text)
     widget.setProperty("primary", primary)
+    widget.setProperty("quiet", quiet)
+    widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    if glyph:
+        widget.setIcon(icon(glyph))
+        widget.setIconSize(QSize(16, 16))
     widget.setAutoDefault(False)
     if slot:
         widget.clicked.connect(slot)
     return widget
 
 
+class Disclosure(QWidget):
+    def __init__(self, title="Details"):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(SPACE)
+        self.toggle = button(title, quiet=True, glyph="closed")
+        self.toggle.setCheckable(True)
+        self.toggle.toggled.connect(self.set_expanded)
+        layout.addWidget(self.toggle, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.content = QWidget()
+        self.body = QVBoxLayout(self.content)
+        self.body.setContentsMargins(0, 0, 0, 0)
+        self.body.setSpacing(SPACE)
+        layout.addWidget(self.content, 1)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.content.hide()
+
+    def set_expanded(self, expanded):
+        self.content.setVisible(expanded)
+        self.toggle.setIcon(icon("open" if expanded else "closed"))
+        if self.toggle.isChecked() != expanded:
+            self.toggle.setChecked(expanded)
+
+
+class Details(Disclosure):
+    def __init__(self, text=""):
+        super().__init__()
+        self.value = label(muted=True)
+        self.value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.body.addWidget(self.value)
+        self.set_detail(text)
+
+    def set_detail(self, text):
+        self.value.setText(text)
+        self.set_expanded(False)
+        self.setVisible(bool(text))
+
+
+def dialog_layout(dialog, title, description=""):
+    apply_theme(dialog)
+    dialog.setWindowTitle(title)
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(INSET, INSET, INSET, INSET)
+    layout.setSpacing(GAP)
+    layout.addWidget(heading(title))
+    if description:
+        layout.addWidget(label(description, muted=True))
+    layout.addWidget(rule())
+    return layout
+
+
+class WorkpaperTable(QTableWidget):
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.currentRow() >= 0:
+            self.cellActivated.emit(self.currentRow(), self.currentColumn())
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+
 def table(name, headings, rows, amounts=()):
-    widget = QTableWidget(len(rows), len(headings))
+    widget = WorkpaperTable(len(rows), len(headings))
     widget.setAccessibleName(name)
     widget.setHorizontalHeaderLabels(headings)
     widget.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -221,6 +335,7 @@ def table(name, headings, rows, amounts=()):
 
 def confirm(parent, title, message, action):
     dialog = QMessageBox(parent)
+    apply_theme(dialog)
     dialog.setWindowTitle(title)
     dialog.setTextFormat(Qt.TextFormat.PlainText)
     dialog.setText(message)

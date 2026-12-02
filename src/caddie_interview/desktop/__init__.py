@@ -3,37 +3,24 @@
 from pathlib import Path
 from sqlite3 import Error as SQLiteError, OperationalError
 
-from PySide6.QtCore import QThread, Qt, Slot
+from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QFileDialog,
     QHBoxLayout,
     QMainWindow,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from ..contracts import DRAFT
+from .jobs import LocalJob
 from .pages import DocumentsPage, ExportPage
 from .review import FinalizeDialog, RecordDialog, choose_evidence, review_counts, review_tabs
 from .settings import WorkspaceSettings
-from .ui_kit import apply_theme, button, confirm, heading, label, rule, status, status_label
-
-
-class LocalJob(QThread):
-    def __init__(self, message, operation, on_success, parent):
-        super().__init__(parent)
-        self.message = message
-        self.operation = operation
-        self.on_success = on_success
-        self.result = None
-        self.error = None
-
-    def run(self):
-        try:
-            self.result = self.operation()
-        except Exception as error:
-            self.error = error
+from .ui_kit import GAP, INSET, SPACE, Details, apply_theme, button, confirm, heading, label, rule, scrolled, status, status_label
 
 
 class CloseWindow(QMainWindow):
@@ -54,63 +41,85 @@ class CloseWindow(QMainWindow):
 
         base = QWidget()
         self.setCentralWidget(base)
-        shell = QHBoxLayout(base)
+        self.shell = QBoxLayout(QBoxLayout.Direction.LeftToRight, base)
+        shell = self.shell
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(0)
         sidebar = QWidget(objectName="sidebar")
-        sidebar.setMaximumWidth(max(190, self.fontMetrics().horizontalAdvance("Workspace settings…") + 54))
+        self.sidebar = sidebar
+        self.rail_width = max(184, self.fontMetrics().horizontalAdvance("Review and export") + 78)
         side = QVBoxLayout(sidebar)
-        side.setContentsMargins(16, 24, 16, 16)
-        side.setSpacing(8)
-        side.addWidget(label("Clinic Close", strong=True))
-        side.addSpacing(8)
-        side.addWidget(rule())
-        side.addSpacing(8)
-        self.documents_nav = button("Documents", lambda: self.show_step(0))
-        self.review_nav = button("Review exceptions", lambda: self.show_step(1))
-        self.export_nav = button("Review and export", lambda: self.show_step(2))
+        self.side = side
+        side.setContentsMargins(GAP, INSET, GAP, GAP)
+        side.setSpacing(SPACE)
+        self.brand = heading("Clinic Close")
+        side.addWidget(self.brand)
+        self.brand_rule = rule()
+        side.addWidget(self.brand_rule)
+        self.nav_group = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.nav_group.setSpacing(4)
+        side.addLayout(self.nav_group)
+        self.documents_nav = button("Documents", lambda: self.show_step(0), glyph="folder")
+        self.review_nav = button("Review exceptions", lambda: self.show_step(1), glyph="review")
+        self.export_nav = button("Review and export", lambda: self.show_step(2), glyph="export")
         self.navigation = (self.documents_nav, self.review_nav, self.export_nav)
         for navigation in self.navigation:
             navigation.setCheckable(True)
             navigation.setProperty("nav", True)
-            side.addWidget(navigation)
+            self.nav_group.addWidget(navigation)
         side.addStretch()
-        side.addWidget(rule())
-        self.sidebar_status = label(muted=True)
-        side.addWidget(self.sidebar_status)
-        self.settings = button("Workspace settings…", self.open_settings)
-        side.addWidget(self.settings)
+        self.rail_status = QWidget()
+        rail_status = QVBoxLayout(self.rail_status)
+        rail_status.setContentsMargins(0, 0, 0, 0)
+        rail_status.setSpacing(SPACE)
+        rail_status.addWidget(rule())
+        self.sidebar_status = label(strong=True)
+        self.sidebar_gaps = label(muted=True)
+        rail_status.addWidget(self.sidebar_status)
+        rail_status.addWidget(self.sidebar_gaps)
+        side.addWidget(self.rail_status)
         shell.addWidget(sidebar)
 
         canvas = QWidget(objectName="canvas")
         main = QVBoxLayout(canvas)
-        main.setContentsMargins(28, 24, 28, 20)
-        main.setSpacing(12)
+        self.main = main
+        main.setContentsMargins(INSET, GAP, INSET, GAP)
+        main.setSpacing(GAP)
         self.breadcrumb = label(muted=True)
-        main.addWidget(self.breadcrumb)
+        top = QHBoxLayout()
+        top.addWidget(self.breadcrumb, 1)
+        self.settings = button("Workspace settings…", self.open_settings, quiet=True)
+        top.addWidget(self.settings)
+        main.addLayout(top)
         self.heading = heading(role="title")
         main.addWidget(self.heading)
         main.addWidget(rule())
         self.pages = QStackedWidget()
-        self.documents = DocumentsPage()
-        self.pages.addWidget(self.documents)
+        self.pages.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.documents = DocumentsPage(lambda code: self.open_review_section(1, code))
+        self.pages.addWidget(scrolled(self.documents))
         self.pages.addWidget(QWidget())
         self.pages.addWidget(QWidget())
         main.addWidget(self.pages, 1)
         self.feedback = QWidget()
         self.feedback.setMaximumWidth(580)
-        feedback = QHBoxLayout(self.feedback)
+        feedback = QVBoxLayout(self.feedback)
         feedback.setContentsMargins(0, 0, 0, 0)
+        feedback.setSpacing(4)
+        feedback_row = QHBoxLayout()
         self.status = status_label()
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.retry = button("Retry", self.retry_failed_action, primary=True)
         self.retry.setObjectName("retryFailedAction")
         self.retry.hide()
-        feedback.addWidget(self.status, 1)
-        feedback.addWidget(self.retry)
+        feedback_row.addWidget(self.status, 1)
+        feedback_row.addWidget(self.retry)
+        feedback.addLayout(feedback_row)
+        self.feedback_details = Details()
+        feedback.addWidget(self.feedback_details)
         self.feedback.hide()
         main.addWidget(rule())
-        self.footer = QHBoxLayout()
+        self.footer = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.footer.addStretch()
         self.action_bar = QWidget()
         actions = QHBoxLayout(self.action_bar)
@@ -124,14 +133,46 @@ class CloseWindow(QMainWindow):
         main.addLayout(self.footer)
         shell.addWidget(canvas, 1)
 
+        self.compact = None
+        self.reflow()
         self.show_step(0)
         try:
             self.snapshot = coordinator.workspace.latest(scope)
         except (ValueError, OSError, SQLiteError) as error:
-            self.show_feedback(f"The saved close could not be opened. {error}", "error")
+            self.show_feedback("The saved close could not be opened.", "error", detail=str(error))
         else:
             if self.snapshot:
                 self.show_snapshot(self.snapshot, step=0)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "compact"):
+            self.reflow()
+
+    def reflow(self):
+        compact = self.width() < max(975, self.fontMetrics().horizontalAdvance("M") * 72)
+        if compact == self.compact:
+            return
+        self.compact = compact
+        self.shell.setDirection(QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight)
+        self.nav_group.setDirection(QBoxLayout.Direction.LeftToRight if compact else QBoxLayout.Direction.TopToBottom)
+        self.side.setContentsMargins(GAP, SPACE if compact else INSET, GAP, SPACE if compact else GAP)
+        self.sidebar.setMinimumWidth(0 if compact else self.rail_width)
+        self.sidebar.setMaximumWidth(16777215 if compact else self.rail_width)
+        self.sidebar.setProperty("compact", compact)
+        self.sidebar.style().unpolish(self.sidebar)
+        self.sidebar.style().polish(self.sidebar)
+        for item in (self.brand, self.brand_rule, self.rail_status):
+            item.setVisible(not compact)
+        self.review_nav.setText("Review" if compact else "Review exceptions")
+        self.export_nav.setText("Export" if compact else "Review and export")
+        self.settings.setText("Workspace…" if compact else "Workspace settings…")
+        margin = GAP if compact else INSET
+        self.main.setContentsMargins(margin, SPACE if compact else GAP, margin, GAP)
+        self.documents.set_compact(compact)
+        self.footer.setDirection(QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight)
+        if hasattr(self, "export_page"):
+            self.export_page.set_compact(compact)
 
     def show_step(self, index):
         if index != self.pages.currentIndex() and not self.job:
@@ -192,11 +233,12 @@ class CloseWindow(QMainWindow):
             feedback_layout.insertWidget(0, self.feedback, 1)
         self.feedback.setVisible(bool(self.status.text()))
         if snapshot:
-            outstanding, acknowledged = review_counts(snapshot)
-            self.sidebar_status.setText(f"{snapshot.state}\n{outstanding} outstanding\n{acknowledged} acknowledged"
-                                        if outstanding or acknowledged else f"{snapshot.state}\nNo evidence exceptions")
+            outstanding, _ = review_counts(snapshot)
+            self.sidebar_status.setText(snapshot.state)
+            self.sidebar_gaps.setText(f"{outstanding} outstanding" if outstanding else "No outstanding exceptions")
         else:
             self.sidebar_status.setText("No saved close")
+            self.sidebar_gaps.clear()
 
     def advance(self):
         match self.pages.currentIndex():
@@ -225,7 +267,7 @@ class CloseWindow(QMainWindow):
         self.folder = None
         self.checked_packet_here = True
         self.show_snapshot(snapshot, step=0)
-        self.show_feedback("Checks finished. Revision saved.", "saved")
+        self.show_feedback("Checks complete. Draft saved.", "saved")
 
     def choose_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Choose the source folder", str(self.folder or ""))
@@ -247,6 +289,7 @@ class CloseWindow(QMainWindow):
         self.export_page = ExportPage(snapshot, self.coordinator,
                                       lambda record: self.inspect(record, reviewable=False),
                                       lambda: self.open_review_section(0))
+        self.export_page.set_compact(self.compact)
         if self.export_location:
             self.export_page.show_destination(self.export_location)
         if self.export_result:
@@ -255,7 +298,10 @@ class CloseWindow(QMainWindow):
         previous = self.pages.widget(1)
         if hasattr(previous, "currentIndex"):
             review.setCurrentIndex(previous.currentIndex())
-            review.currentWidget().select_record(previous.currentWidget().selection_key())
+            old_page = previous.currentWidget()
+            new_page = review.currentWidget()
+            new_page.compact_record = old_page.compact_record
+            new_page.select_record(old_page.selection_key())
         for index, page in enumerate((review, preview), start=1):
             old = self.pages.widget(index)
             self.pages.removeWidget(old)
@@ -264,16 +310,18 @@ class CloseWindow(QMainWindow):
         self.show_step(step)
         self.show_feedback("")
 
-    def open_review_section(self, index):
+    def open_review_section(self, index, key=None):
         self.show_step(1)
         self.pages.currentWidget().setCurrentIndex(index)
+        if key is not None:
+            self.pages.currentWidget().currentWidget().select_record(key, reveal=True)
 
     def inspect(self, record, *, reviewable=True):
         snapshot = self.snapshot
         dialog = RecordDialog(self.coordinator, snapshot, record.key, record.title, record.refs,
-                              self, detail=record.review_text(), attachment=record.attachment,
+                              self, detail=record.detail, attachment=record.attachment,
                               attachment_target=record.attachment_target,
-                              reviewable=reviewable)
+                              reviewable=reviewable, facts=record.facts, issues=record.issues)
         if dialog.exec() and dialog.operation:
             operation, *args = dialog.operation
             text = "Evidence applied. Checks rerun." if operation == "attach_evidence" else (
@@ -334,8 +382,7 @@ class CloseWindow(QMainWindow):
     def start_job(self, message, operation, on_success):
         job = LocalJob(message, operation, on_success, self)
         self.job = job
-        self.show_feedback(f"{message} in progress…")
-        self.update_controls()
+        self.show_feedback(f"{message} in progress…", "working")
         job.finished.connect(self.job_finished)
         job.start()
 
@@ -347,16 +394,22 @@ class CloseWindow(QMainWindow):
         if job.error is not None:
             can_retry = isinstance(job.error, (OSError, OperationalError))
             retry = (job.message, job.operation, job.on_success) if can_retry else None
-            self.show_feedback(f"{job.message} failed. {job.error}", "error", retry=retry)
+            guidance = "Try again or choose another source folder." if job.message == "Run checks" else (
+                "Try again or choose another export folder." if job.message == "Export workbook and PDF" else
+                "Try again when the workspace and source files are available."
+            )
+            self.show_feedback(f"{job.message} failed. {guidance if retry else 'See Details for the reason.'}",
+                               "error", retry=retry, detail=str(job.error))
         else:
             job.on_success(job.result)
         (self.retry if self.failed_job else self.primary).setFocus()
         job.deleteLater()
 
-    def show_feedback(self, text, tone="", *, retry=None):
+    def show_feedback(self, text, tone="", *, retry=None, detail=""):
         self.failed_job = retry
         self.feedback.setVisible(bool(text))
         self.retry.setVisible(retry is not None)
+        self.feedback_details.set_detail(detail)
         status(self.status, text, tone)
         self.update_controls()
 

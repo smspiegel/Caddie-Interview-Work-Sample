@@ -10,6 +10,7 @@ from ..contracts import Scope
 from ..coordinator import Coordinator
 from ..workspace import Workspace
 from . import CloseWindow
+from .ui_kit import apply_theme
 
 
 def main():
@@ -28,7 +29,12 @@ def main():
     try:
         coordinator = Coordinator(Workspace(args.workspace))
     except (ValueError, OSError, SQLiteError) as error:
-        QMessageBox.critical(None, "Workspace could not be opened", str(error))
+        dialog = QMessageBox()
+        apply_theme(dialog)
+        dialog.setWindowTitle("Workspace could not be opened")
+        dialog.setText("Check that the workspace file is available and try again.")
+        dialog.setDetailedText(str(error))
+        dialog.exec()
         return 1
     window = CloseWindow(coordinator, scope)
     window.show()

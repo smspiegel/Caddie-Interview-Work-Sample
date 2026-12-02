@@ -5,8 +5,7 @@ from datetime import UTC, date, datetime
 from io import BytesIO
 
 import pytest
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QComboBox, QFileDialog, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QTableWidget
+from PySide6.QtWidgets import QComboBox, QFileDialog, QLabel, QLineEdit, QPushButton, QTableWidget
 from reportlab.pdfgen.canvas import Canvas
 
 from caddie_interview.contracts import (
@@ -110,6 +109,9 @@ def test_second_month_documents_show_files_and_coverage_after_checks(qt, tmp_pat
 
 
 def test_second_month_selected_record_and_clean_section(qt):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
     from caddie_interview.desktop import CloseWindow
 
     coordinator = FixtureCoordinator()
@@ -141,17 +143,18 @@ def test_second_month_selected_record_and_clean_section(qt):
     opener = page.findChild(QPushButton, "openRecord")
     assert opener.isVisible() and opener.isEnabled()
     assert "Juniper Supply" not in texts(page)
-    inspected = []
-
-    def dismiss_details():
-        dialog = qt.activeModalWidget()
-        inspected.append((dialog.width(), dialog.findChild(QPlainTextEdit).toPlainText()))
-        dialog.reject()
-
-    QTimer.singleShot(0, dismiss_details)
-    opener.click()
-    width, detail = inspected[0]
-    assert width <= window.width() and "$95.00 · Verified" in detail
+    window.activateWindow()
+    grid.setFocus()
+    wait_until(grid.hasFocus)
+    QTest.keyClick(grid, Qt.Key.Key_Return)
+    qt.processEvents()
+    assert "Juniper Supply" in texts(page)
+    assert "$95.00" in texts(page) and "Verified" in texts(page)
+    back = next(button for button in page.findChildren(QPushButton)
+                if button.isVisible() and button.text() == "Back to records")
+    wait_until(lambda: window.focusWidget() is back)
+    QTest.keyClick(back, Qt.Key.Key_Space)
+    wait_until(lambda: grid.isVisible() and window.focusWidget() is grid)
     window.close()
 
 
@@ -169,7 +172,11 @@ def test_second_month_export_counts_acknowledged_gaps_and_uses_one_destination(q
     summary = texts(review)
     assert "1 outstanding" in summary and "1 acknowledged" in summary
     assert "draft" in summary and "disclose" in summary
-    assert "october-reviewed-17" in summary
+    assert "october-reviewed-17" not in summary
+    disclosure = next(button for button in review.findChildren(QPushButton) if button.text() == "Details")
+    disclosure.click()
+    assert "october-reviewed-17" in texts(review)
+    disclosure.click()
     destinations = []
 
     def pick(*args):
@@ -208,6 +215,10 @@ def test_checks_failure_keeps_folder_and_can_retry(qt, tmp_path, monkeypatch):
     window.primary.click()
     wait_until(lambda: window.job is None)
     assert "Run checks failed" in window.status.text()
+    assert "temporarily unavailable" not in window.status.text()
+    window.feedback_details.toggle.click()
+    assert "temporarily unavailable" in texts(window.feedback_details)
+    window.feedback_details.toggle.click()
     assert str(tmp_path) in texts(window.pages.currentWidget())
     assert window.primary.text() == "Run checks" and window.primary.isEnabled()
     coordinator.snapshot, _ = october_close()
@@ -354,3 +365,27 @@ def test_complete_statement_with_reconciliation_gap_offers_review(qt):
     assert "Review reconciliation…" in actions
     assert "Attach complete statement…" not in actions
     window.close()
+
+
+def test_documents_leads_with_follow_up_and_discloses_inventory(qt):
+    from caddie_interview.desktop import CloseWindow
+
+    coordinator = FixtureCoordinator()
+    coordinator.snapshot, _ = october_close()
+    window = CloseWindow(coordinator, OCTOBER)
+    window.show()
+    try:
+        documents = window.documents
+        assert "Missing page 2" in texts(documents)
+        assert not documents.grid.isVisible()
+        documents.inventory.toggle.click()
+        assert documents.grid.isVisible()
+        assert "october-reviewed-17" not in texts(documents)
+        follow_up = next(button for button in documents.findChildren(QPushButton)
+                         if button.text() == "Review statement")
+        follow_up.click()
+        tabs = window.pages.currentWidget()
+        assert tabs.currentIndex() == 1
+        assert tabs.currentWidget().selection_key() == "2400"
+    finally:
+        window.close()

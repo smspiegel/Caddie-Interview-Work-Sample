@@ -45,6 +45,16 @@ def test_september_finalized_exports_and_backup_recovery(tmp_path):
         try:
             assert any(closed.revision_id in str(cell) for sheet in workbook
                        for row in sheet.values for cell in row)
+            clearwater = next(row for row in workbook["Open payables"].values if row[1] == "CDL-06120")
+            assert clearwater[3] == 500
+            invoice = next(row for row in workbook["Invoice log"].values if row[2] == "CDL-06120")
+            assert invoice[6] is None
+            assert invoice[10:12] == (2884.87, 2384.87)
+            review = next(
+                row for row in workbook["Exceptions and evidence"].values
+                if row[1] == "invoice:CDL-06120" and row[2] == "payment-vs-booked"
+            )
+            assert "$500.00" in review[3]
         finally:
             workbook.close()
         pdf_text = run(["pdftotext", str(artifacts.pdf), "-"], check=True, capture_output=True, text=True).stdout

@@ -139,3 +139,51 @@ def _write_operating_fixture(path, account_number):
     page.drawString(72, 560, "Closing balance $9,000.00")
     page.drawString(72, 540, "Total withdrawals: $1,000.00    Total deposits: $0.00    Number of items: 1")
     page.save()
+
+
+def _write_rotated_invoice_fixture(path, angle):
+    """Render a known invoice, rotate it, and save as a PNG."""
+    import subprocess
+    import tempfile
+    from PIL import Image
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfgen import canvas
+
+    with tempfile.TemporaryDirectory() as directory:
+        pdf = Path(directory) / "invoice.pdf"
+        page = canvas.Canvas(str(pdf), pagesize=letter)
+        page.drawString(72, 700, "Test Vendor Co")
+        page.drawString(72, 680, "Invoice number: TEST-12345")
+        page.drawString(72, 660, "Invoice date: September 5, 2026")
+        page.drawString(72, 620, "Description Qty Unit price Amount")
+        page.drawString(72, 600, "Consulting, hour 2 100.00 200.00")
+        page.drawString(72, 580, "Subtotal 200.00")
+        page.drawString(72, 560, "HST 13% 26.00")
+        page.drawString(72, 540, "Total due $226.00")
+        page.save()
+
+        prefix = Path(directory) / "page"
+        subprocess.run(["pdftoppm", "-png", "-r", "200", str(pdf), str(prefix)], check=True)
+
+        with Image.open(Path(directory) / "page-1.png") as source:
+            rotated = source.rotate(angle, resample=Image.BILINEAR, fillcolor="white", expand=True)
+        rotated.save(path)
+
+
+def test_rotated_invoice_fixture_preserves_fields_and_amounts(tmp_path):
+    from caddie_interview.intake import _detect_rotation, _ocr_image_file
+
+    fixture = tmp_path / "rotated.png"
+    _write_rotated_invoice_fixture(fixture, 3.0)
+
+    # Sanity check: the fixture is genuinely rotated, so the deskewing path runs.
+    assert abs(_detect_rotation(fixture)) > 1.0
+
+    # Whichever result the deskewing selects (the text-count score is a
+    # heuristic), it must preserve the invoice number, line amounts and totals.
+    text = _ocr_image_file(fixture)
+
+    assert "TEST-12345" in text
+    assert "200.00" in text
+    assert "26.00" in text
+    assert "226.00" in text

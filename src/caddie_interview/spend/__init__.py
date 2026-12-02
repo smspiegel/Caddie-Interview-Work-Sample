@@ -33,8 +33,8 @@ from ..contracts import (
 )
 
 _HST_RATE = Decimal("0.13")
-_INVOICE_NUMBER_RE = re.compile(r"invoice\s+([A-Za-z]{2,}-[0-9]{4,})", re.IGNORECASE)
-_ALL_INVOICE_NUMBER_RE = re.compile(r"\b([A-Za-z]{2,}-[0-9]{4,})\b")
+_INVOICE_NUMBER_RE = re.compile(r"invoice\s+([A-Za-z]{2,}-[0-9]+)", re.IGNORECASE)
+_ALL_INVOICE_NUMBER_RE = re.compile(r"\b([A-Za-z]{2,}-[0-9]+)\b")
 
 
 def _normalize_vendor(name):
@@ -227,13 +227,6 @@ def _best_subtotal(row):
     return None
 
 
-def _allocation_base(row):
-    for claim in (row.booked_gross, row.printed_gross, row.calculated_gross, row.booked_subtotal, row.printed_subtotal, row.calculated_subtotal):
-        if claim is not None and claim.value is not None:
-            return claim.value
-    return 1
-
-
 # -----------------------------------------------------------------------------
 # Register row builders
 # -----------------------------------------------------------------------------
@@ -251,6 +244,8 @@ def _calculated_gross(invoice, subtotal, line_ref):
     hst_value = hst_claim.value if hst_claim is not None and hst_claim.value is not None else None
     other_claim = invoice.other_tax
     other_tax_value = other_claim.value if other_claim is not None and other_claim.value is not None else None
+    hst_verified = hst_claim is not None and hst_claim.value is not None and hst_claim.status == "verified"
+    other_tax_verified = other_claim is not None and other_claim.value is not None and other_claim.status == "verified"
     if hst_value is None and other_tax_value is None:
         # No readable tax evidence: fall back to the printed 13% HST rate.
         hst_value = int((Decimal(subtotal) * _HST_RATE).quantize(Decimal(1), rounding=ROUND_HALF_UP))
@@ -261,7 +256,9 @@ def _calculated_gross(invoice, subtotal, line_ref):
     else:
         reason = None
     gross = subtotal + (hst_value or 0) + (other_tax_value or 0)
-    return Claim(f"{invoice.id}:calculated-gross", gross, "verified", line_ref, reason)
+    # Only invoice-specific tax evidence supports a verified calculated tax amount.
+    status = "verified" if (hst_verified or other_tax_verified) else "unverified"
+    return Claim(f"{invoice.id}:calculated-gross", gross, status, line_ref, reason)
 
 
 def _invoice_row(invoice: Invoice, ap_lines: list | None) -> RegisterRow:
@@ -371,59 +368,92 @@ def _allocate_payments(pmt_journals, rows, invoice_rows, payable_rows, bank_conf
     index_by_id = {id(row): index for index, row in enumerate(rows)}
     allocations_by_index: dict[int, list[Allocation]] = {}
 
-    for lines in pmt_journals.values():
-        amount = _pmt_amount(lines)
-        if amount <= 0:
-            continue
+    def targets_for(lines):
         memo = lines[0].memo or ""
         numbers = [_normalize_number(number) for number in _extract_invoice_numbers(memo)]
-
-        targets: list[tuple[int, str, int]] = []
+        targets: list[tuple[int, str]] = []
         for number in numbers:
             row = invoice_rows.get(number)
             if row is not None:
-                base = _allocation_base(row)
-                targets.append((index_by_id[id(row)], row.invoice_id or row.id, base))
+                targets.append((index_by_id[id(row)], row.invoice_id or row.id))
                 continue
             payable = next((pay for pay in payable_rows if _normalize_number(pay.invoice_number or "") == number), None)
             if payable is not None:
-                targets.append((index_by_id[id(payable)], payable.id, 0))
-
+                targets.append((index_by_id[id(payable)], payable.id))
         if not targets and not numbers:
             counterparty = lines[0].counterparty
             if counterparty:
                 for index, row in enumerate(rows):
                     if row.invoice_id is None and row.invoice_number is None and _normalize_vendor(row.vendor) == _normalize_vendor(counterparty):
-                        base = row.booked_gross.value if row.booked_gross else 0
-                        targets.append((index, row.id, base))
+                        targets.append((index, row.id))
                         break
+        return targets
 
+    def bank_ref_for(lines):
+        return next((bank_confirmed[line.id] for line in lines if line.id in bank_confirmed), None)
+
+    def refs_for(lines, bank_ref):
+        return _unique_refs(
+            ref for line in lines for ref in (line.source, bank_ref) if ref is not None
+        )
+
+    def bank_basis(lines, bank_ref):
+        return "bank-confirmed" if bank_ref is not None else "GL-only"
+
+    prepared = []
+    for lines in pmt_journals.values():
+        amount = _pmt_amount(lines)
+        if amount <= 0:
+            continue
+        targets = targets_for(lines)
         if not targets:
             # Reference does not support an invoice or payable match: leave the
             # payment unallocated rather than guess.
             continue
+        prepared.append((lines, amount, targets))
 
-        bank_ref = next((bank_confirmed[line.id] for line in lines if line.id in bank_confirmed), None)
-        basis = "bank-confirmed" if bank_ref is not None else "GL-only"
-        refs = _unique_refs(
-            ref for line in lines for ref in (line.source, bank_ref) if ref is not None
-        )
+    # Single-reference payments are verified; a batch across several bills is
+    # an estimate until invoice-level amounts support it.
+    verified_paid: dict[str, int] = {}
+    split_batches = []
+    for lines, amount, targets in prepared:
+        if len(targets) == 1:
+            index, payable_id = targets[0]
+            bank_ref = bank_ref_for(lines)
+            allocations_by_index.setdefault(index, []).append(Allocation(
+                payment_id=lines[0].id,
+                payable_id=payable_id,
+                date=lines[0].posting_date,
+                amount_cents=amount,
+                status="verified",
+                refs=refs_for(lines, bank_ref),
+                basis=bank_basis(lines, bank_ref),
+            ))
+            verified_paid[payable_id] = verified_paid.get(payable_id, 0) + amount
+        else:
+            split_batches.append((lines, amount, targets))
 
-        # A single reference supports the allocation. A split across several
-        # invoices without per-invoice amounts is an estimate, so it stays
-        # unverified rather than being recorded as a verified share.
-        verified = len(targets) == 1
-        share_total = sum(base for _, _, base in targets)
+    # Estimated partial-batch shares are recorded but never treated as verified
+    # payment. The base is the remaining supported outstanding of each bill.
+    for lines, amount, targets in split_batches:
+        bases = []
+        for index, payable_id in targets:
+            row = rows[index]
+            gross = _row_gross(row)
+            remaining = (gross or 0) - verified_paid.get(payable_id, 0)
+            bases.append(max(remaining, 0))
+        base_sum = sum(bases)
+        bank_ref = bank_ref_for(lines)
+        refs = refs_for(lines, bank_ref)
         allocated = 0
-        for position, (index, payable_id, base) in enumerate(targets):
-            if len(targets) == 1:
-                share = amount
-            elif share_total == 0:
+        for position, (index, payable_id) in enumerate(targets):
+            base = bases[position]
+            if base_sum == 0:
                 share = amount // len(targets)
                 if position == len(targets) - 1:
                     share = amount - allocated
             else:
-                share = (amount * base) // share_total
+                share = (amount * base) // base_sum
                 if position == len(targets) - 1:
                     share = amount - allocated
             allocated += share
@@ -432,22 +462,52 @@ def _allocate_payments(pmt_journals, rows, invoice_rows, payable_rows, bank_conf
                 payable_id=payable_id,
                 date=lines[0].posting_date,
                 amount_cents=share,
-                status="verified" if verified else "unverified",
+                status="unverified",
                 refs=refs,
-                basis=basis,
+                basis=bank_basis(lines, bank_ref),
             ))
 
     return allocations_by_index
 
 
 def _ending_payables(openings, allocations_by_index, rows, scope, invoices):
-    paid_by_payable_id: dict[str, int] = {}
+    # Verified allocations reduce balances; estimated partial-batch shares do not.
+    verified_paid: dict[str, int] = {}
+    batches: dict[str, list[Allocation]] = {}
     for allocations in allocations_by_index.values():
         for allocation in allocations:
-            paid_by_payable_id[allocation.payable_id] = paid_by_payable_id.get(allocation.payable_id, 0) + allocation.amount_cents
+            if allocation.status == "verified":
+                verified_paid[allocation.payable_id] = verified_paid.get(allocation.payable_id, 0) + allocation.amount_cents
+            else:
+                batches.setdefault(allocation.payment_id, []).append(allocation)
+
+    rows_by_id = {(row.invoice_id or row.id): row for row in rows}
+
+    # A batch can clear the named bills when the payment exactly covers their
+    # supported outstanding amounts.
+    cleared_ids: set[str] = set()
+    for allocations in batches.values():
+        named = []
+        for allocation in allocations:
+            row = rows_by_id.get(allocation.payable_id)
+            if row is None:
+                continue
+            gross = _row_gross(row)
+            if gross is None:
+                continue
+            outstanding = gross - verified_paid.get(allocation.payable_id, 0)
+            named.append((row, outstanding))
+        if not named:
+            continue
+        payment_amount = sum(allocation.amount_cents for allocation in allocations)
+        supported_sum = sum(outstanding for _, outstanding in named)
+        if payment_amount == supported_sum and all(outstanding > 0 for _, outstanding in named):
+            for row, _ in named:
+                cleared_ids.add(row.invoice_id or row.id)
+
     ending = []
     for payable in openings:
-        paid = paid_by_payable_id.get(payable.id, 0)
+        paid = verified_paid.get(payable.id, 0)
         outstanding = payable.outstanding_cents - paid
         if outstanding > 0:
             ending.append(replace(payable, outstanding_cents=outstanding))
@@ -462,9 +522,10 @@ def _ending_payables(openings, allocations_by_index, rows, scope, invoices):
         gross = _row_gross(row)
         if gross is None:
             continue
-        paid = row.paid.value if row.paid is not None else 0
-        outstanding = gross - paid
+        outstanding = gross - verified_paid.get(row.invoice_id or row.id, 0)
         if outstanding <= 0:
+            continue
+        if (row.invoice_id or row.id) in cleared_ids:
             continue
         invoice = invoices_by_id.get(row.invoice_id or "")
         ending.append(Payable(

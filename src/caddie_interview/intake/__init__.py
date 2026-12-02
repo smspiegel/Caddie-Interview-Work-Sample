@@ -643,7 +643,7 @@ def _parse_invoice(source: Source, scope: Scope) -> tuple[Invoice | None, Except
             (SourceRef(source.id, "page 1"),),
         )
 
-    vendor, invoice_number, invoice_date, due_date, lines, subtotal, hst, other_tax, gross = parsed
+    vendor, invoice_number, invoice_date, due_date, lines, subtotal, hst, other_tax, gross, hst_rate = parsed
     if not vendor or not invoice_number or invoice_date is None:
         return None, ExceptionItem(
             f"invoice-unidentified:{source.id[:8]}", source.id, "invoice-unidentified",
@@ -661,8 +661,14 @@ def _parse_invoice(source: Source, scope: Scope) -> tuple[Invoice | None, Except
 
     subtotal_claim = Claim(f"subtotal:{invoice_number}", subtotal, "verified" if subtotal is not None else "unverified", refs,
                            None if subtotal is not None else "Subtotal not readable")
+    if hst is None and hst_rate is not None:
+        hst_reason = f"HST {hst_rate}% printed; amount obscured"
+    elif hst is None:
+        hst_reason = "HST not readable"
+    else:
+        hst_reason = None
     hst_claim = Claim(f"hst:{invoice_number}", hst, "verified" if hst is not None else "unverified", refs,
-                      None if hst is not None else "HST not readable")
+                      hst_reason)
     other_tax_claim = Claim(f"other-tax:{invoice_number}", other_tax, "verified" if other_tax is not None else "unverified", refs,
                             None if other_tax is not None else "Other tax not readable")
     gross_claim = Claim(f"gross:{invoice_number}", gross, "verified" if gross is not None else "unverified", refs,
@@ -768,7 +774,11 @@ def _extract_invoice_text(text: str, source: Source):
     other_tax = _total_from_lines(raw_lines, ("RST", "Ontario RST", "Other tax"))
     gross = _total_from_lines(raw_lines, ("Balance due", "Total due", "Total amount due"))
 
-    return vendor, invoice_number, invoice_date, due_date, lines_data, subtotal, hst, other_tax, gross
+    # The printed rate may be visible even when the tax amount is obscured.
+    rate_match = re.search(r"HST\s+(\d+(?:\.\d+)?)\s*%", text)
+    hst_rate = Decimal(rate_match.group(1)) if rate_match else None
+
+    return vendor, invoice_number, invoice_date, due_date, lines_data, subtotal, hst, other_tax, gross, hst_rate
 
 
 def _total_from_lines(raw_lines: list[str], labels: tuple[str, ...]) -> int | None:

@@ -482,3 +482,70 @@ def test_split_payment_keeps_the_split_unverified():
     # The split is still recorded, not guessed as verified.
     assert row_a.paid.value == 100_000
     assert row_b.paid.value == 150_000
+
+
+def _split_batch_fixture(payment_cents, bill_a=100_000, bill_b=150_000):
+    src = _source("invoices/split.pdf", "invoice", b"split fixture")
+    ref = _ref(src, "page 1")
+
+    def invoice(number, subtotal):
+        return Invoice(
+            f"invoice:{number}", "Atlas Animal Health Distribution", number, date(2026, 9, 4), None,
+            (InvoiceLine("Work", Decimal("1"), Decimal("1.00"), subtotal, ref),),
+            Claim("subtotal", subtotal, "verified", (ref,)),
+            Claim("hst", None, "unverified", (ref,)),
+            Claim("other-tax", None, "unverified", (ref,)),
+            Claim("gross", subtotal, "verified", (ref,)),
+        )
+
+    a = invoice("AAH-1001", bill_a)
+    b = invoice("AAH-1002", bill_b)
+
+    ap_a = _ap_journal("JE-A", "5010", "Medical supplies", "Atlas Animal Health Distribution",
+                       "Invoice AAH-1001", bill_a, 0)
+    ap_b = _ap_journal("JE-B", "5010", "Medical supplies", "Atlas Animal Health Distribution",
+                       "Invoice AAH-1002", bill_b, 0)
+    pmt = _pmt_journal("JE-SPLIT", "Atlas Animal Health Distribution",
+                       "EFT, invoices AAH-1001 and AAH-1002", payment_cents)
+
+    return IntakeResult(
+        scope=SCOPE,
+        gl_lines=tuple(ap_a + ap_b + pmt),
+        invoices=(a, b),
+    )
+
+
+def test_partial_batch_does_not_reduce_individual_payable_balances():
+    # Payment covers only part of the two bills' supported outstanding.
+    data = _split_batch_fixture(150_000, bill_a=100_000, bill_b=150_000)
+
+    result = review(data, BankResult(), CarryForward())
+
+    payable_a = next((item for item in result.ending_payables if item.invoice_number == "AAH-1001"), None)
+    payable_b = next((item for item in result.ending_payables if item.invoice_number == "AAH-1002"), None)
+    assert payable_a is not None
+    assert payable_b is not None
+    # The estimated split is not treated as payment against either bill.
+    assert payable_a.outstanding_cents == 100_000
+    assert payable_b.outstanding_cents == 150_000
+
+
+def test_batch_exact_cover_clears_the_named_bills():
+    # Payment exactly covers the two bills' supported outstanding.
+    data = _split_batch_fixture(250_000, bill_a=100_000, bill_b=150_000)
+
+    result = review(data, BankResult(), CarryForward())
+
+    assert not [item for item in result.ending_payables
+                if item.invoice_number in ("AAH-1001", "AAH-1002")]
+
+
+def test_calculated_gross_is_unverified_without_invoice_specific_tax_evidence():
+    data, ap, pmt = _clearwater_intake()
+
+    result = review(data, BankResult(), CarryForward())
+
+    row = next(item for item in result.register if item.invoice_number == "CDL-06120")
+    # The 13% fallback is an estimate; it is not verified without tax evidence.
+    assert row.calculated_gross.value == 238_487
+    assert row.calculated_gross.status == "unverified"

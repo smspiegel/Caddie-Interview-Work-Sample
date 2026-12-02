@@ -2,7 +2,7 @@
 
 ## Ready
 
-- Build and test the September close end to end first, through workbook and one-page PDF export. Test carry-forward and changed evidence with a second-month fixture before building the desktop interface.
+- Implement [06 Desktop](docs/handoffs/06-DESKTOP.md). The integration gate has passed.
 - Validate the GL reporting period and parse opening balances by account.
 - Check statement page numbers, item counts, and totals before reconciling an account.
 - Add partial-statement reconciliation with aggregate corroboration and persistent evidence follow-up. Verify that Dana can finalize with disclosed exceptions and revise the report after new evidence arrives. See [REQ-05 and REQ-09](REQUIREMENTS.md).
@@ -21,6 +21,7 @@
 
 ## Done
 
+- Verify the September workbook, one-page PDF, and backup recovery, and check October's payable carry-forward, payment allocation, and revised evidence before releasing Desktop.
 - Resolve carried contract evidence by source ID across three periods while preserving each revision's active packet. See the [Workspace contract](docs/handoffs/CONTRACTS.md#public-entry-points).
 - Review both screen mockup passes and record what to keep, disclose on demand, or defer. See [mockup review](docs/MOCKUP-REVIEW.md).
 - Test opening balance extraction against the September GL and verify both amounts against the bank statements.
